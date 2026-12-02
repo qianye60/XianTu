@@ -456,6 +456,13 @@ const autoTranslateMap: Record<string, string> = {
   '选项': 'Options',
   '上传图片': 'Upload image',
   '移除图片': 'Remove image',
+  '添加图片': 'Add images',
+  '提交了图片': 'Attached images',
+  '请结合随附图片继续当前行动。': 'Continue the current action using the attached images.',
+  '每次行动最多可添加 {count} 张图片': 'You can attach up to {count} images per action.',
+  '请选择有效的 JPG、PNG 或 WebP 图片': 'Choose a valid JPG, PNG, or WebP image.',
+  '单张图片不能超过 {size} MB': 'Each image must be {size} MB or smaller.',
+  '无法读取图片 {name}': 'Could not read image {name}.',
 
   // === Dashboard Components ===
   '加载角色数据..': 'Loading character data...',

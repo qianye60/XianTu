@@ -27,6 +27,7 @@ import type { APIUsageType } from '@/stores/apiManagementStore';
 import { buildJudgementRound, formatJudgementBlock } from '@/utils/judgement';
 import { ensureStoryImages, harvestStoryImages, parseStoryImagesFromObject } from '@/services/imagePlaceholders';
 import { appendStoryImages, resolveImageApi, runPendingStoryImages } from '@/services/storyImageRunner';
+import type { GenerateOptions } from '@/services/aiService';
 import { calculateFinalAttributes } from '@/utils/attributeCalculation';
 import type { InnateAttributes } from '@/types/game';
 
@@ -101,6 +102,8 @@ export interface ProcessOptions {
   splitResponseGeneration?: boolean;
   shouldAbort?: () => boolean;
 }
+
+export type PlayerActionOptions = ProcessOptions & Pick<GenerateOptions, 'generation_id' | 'image'>;
 
 /**
  * 记忆总结选项
@@ -478,7 +481,7 @@ class AIBidirectionalSystemClass {
   public async processPlayerAction(
     userMessage: string,
     character: CharacterProfile,
-    options?: ProcessOptions & { generation_id?: string }
+    options?: PlayerActionOptions
   ): Promise<GM_Response | null> {
     const gameStateStore = useGameStateStore();
     const uiStore = useUIStore();
@@ -694,7 +697,9 @@ ${stateJsonString}
       ];
 
       const settings = await this.resolveGenerationSettings(options);
+      if (shouldAbort()) return null;
       const { aiService, useStreaming } = settings;
+      const image = options?.image;
 
       if (settings.splitEnabled) {
         const buildSplitSystemPrompt = async (step: 1 | 2): Promise<string> => {
@@ -795,9 +800,11 @@ ${stateJsonString}
         let step1Text = '';
         for (let attempt = 1; attempt <= 2; attempt++) {
           try {
+            if (shouldAbort()) return null;
             if (attempt > 1) options?.onProgressUpdate?.('分步生成：第1步重试…');
             const step1Raw = await aiService.generate({
               user_input: userActionForAI,
+              image,
               should_stream: useStreaming,
               generation_id: `${generationId}_step1_${attempt}`,
               usageType: 'main',
@@ -816,8 +823,12 @@ ${stateJsonString}
             step1Text = '';
           } catch (e) {
             console.warn(`[分步生成] 第1步第${attempt}次失败:`, e);
+            if (image?.length && attempt === 2) throw e;
           }
         }
+
+        if (shouldAbort()) return null;
+        if (image?.length && !step1Text) throw new Error('附图行动没有生成剧情，请重试');
 
         // ========== 第2步：指令生成（COT 已合并到提示词中） ==========
         options?.onProgressUpdate?.('分步生成：第2步（指令生成）…');
@@ -860,6 +871,7 @@ ${step1Text}
         // 一次性生成：正文 + 指令 + 行动选项在同一个 JSON 响应里
         response = String(await aiService.generate({
           user_input: userActionForAI,
+          image,
           should_stream: useStreaming,
           generation_id: generationId,
           usageType: 'main',
@@ -908,6 +920,7 @@ ${step1Text}
         options.onStreamComplete();
       }
     } catch (error) {
+      if (options?.image?.length) throw error;
       console.error('[AI双向系统] AI生成失败:', error);
       gmResponse = {
         text: '（AI生成失败）',

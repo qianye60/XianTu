@@ -101,8 +101,32 @@ export interface AIMessage {
   content: string;
 }
 
+type RequestMessage = AIMessage & { image?: string[] };
+type OpenAIMessage = Omit<AIMessage, 'content'> & {
+  content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+};
+type ClaudeMessage = {
+  role: 'user' | 'assistant';
+  content: string | Array<
+    { type: 'text'; text: string }
+    | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
+  >;
+};
+type GeminiMessage = {
+  role: 'user' | 'model';
+  parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
+};
+
+const decodeImageDataUrl = (image: string) => {
+  const header = /^data:([^;]+);base64,/.exec(image);
+  if (!header) throw new Error('图片编码无效，请重新添加图片');
+  return { mimeType: header[1], data: image.slice(header[0].length) };
+};
+
 export interface GenerateOptions {
   user_input?: string;
+  /** 当前用户输入的图片，使用 Base64 data URL。 */
+  image?: string[];
   ordered_prompts?: AIMessage[];
   should_stream?: boolean;
   generation_id?: string;
@@ -866,7 +890,7 @@ class AIService {
     console.log(`[AI服务-自定义] hasOnStreamChunk=${!!options.onStreamChunk}, should_stream=${options.should_stream}`);
 
     // 构建消息列表
-    const messages: AIMessage[] = [];
+    const messages: RequestMessage[] = [];
 
     // 处理 injects（注入的系统提示词）
     if (options.injects && options.injects.length > 0) {
@@ -886,10 +910,11 @@ class AIService {
     }
 
     // 添加用户输入
-    if (options.user_input) {
+    if (options.user_input || options.image?.length) {
       messages.push({
         role: 'user',
-        content: options.user_input
+        content: options.user_input || '',
+        image: options.image,
       });
       console.log('[AI服务-自定义] 已添加用户输入');
     }
@@ -910,7 +935,10 @@ class AIService {
     console.log('[AI服务-自定义Raw] 使用ordered_prompts');
 
     // 过滤掉占位消息
-    const messages = (options.ordered_prompts || []).filter(msg => msg.content !== '</input>');
+    const messages: RequestMessage[] = (options.ordered_prompts || []).filter(msg => msg.content !== '</input>');
+    if (options.image?.length) {
+      messages.push({ role: 'user', content: options.user_input || '', image: options.image });
+    }
 
     console.log(`[AI服务-自定义Raw] 消息数量: ${messages.length}`);
     const shouldStream = options.should_stream ?? this.config.streaming ?? false;
@@ -1001,7 +1029,7 @@ class AIService {
 
   private async callAPI(
     api: CustomAPIConfig,
-    messages: AIMessage[],
+    messages: RequestMessage[],
     streaming: boolean,
     onStreamChunk?: (chunk: string) => void,
     responseFormat?: 'json_object',
@@ -1192,7 +1220,7 @@ class AIService {
 
   private async callOpenAICompatibleAPI(
     api: CustomAPIConfig,
-    messages: AIMessage[],
+    messages: RequestMessage[],
     streaming: boolean,
     onStreamChunk?: (chunk: string) => void,
     responseFormat?: 'json_object'
@@ -1202,6 +1230,15 @@ class AIService {
       throw new Error('这是向量模型，不能用对话接口测试。请重新打开页面后再测一次连接。');
     }
     const safeMaxTokens = this.clampMaxTokensForContext(provider, model, messages, maxTokens || 16000);
+    const requestMessages: OpenAIMessage[] = messages.map(({ role, content, image }) => ({
+      role,
+      content: image?.length
+        ? [
+            { type: 'text', text: content },
+            ...image.map(url => ({ type: 'image_url' as const, image_url: { url } })),
+          ]
+        : content,
+    }));
 
     // 不同提供商使用不同的API路径
     const chatEndpoint = this.getChatEndpoint(url, provider);
@@ -1211,7 +1248,7 @@ class AIService {
     try {
       if (streaming) {
         try {
-          return await this.streamingRequestOpenAI(url, apiKey, model, messages, temperature || 0.7, safeMaxTokens, onStreamChunk, responseFormat, provider, thinkingLevel, api.builtinServerId);
+          return await this.streamingRequestOpenAI(url, apiKey, model, requestMessages, temperature || 0.7, safeMaxTokens, onStreamChunk, responseFormat, provider, thinkingLevel, api.builtinServerId);
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           if (!this.isStreamUnsupportedError(msg)) throw e;
@@ -1219,7 +1256,7 @@ class AIService {
 
           const requestBody: any = {
             model,
-            messages,
+            messages: requestMessages,
             temperature: temperature || 0.7,
             stream: false
           };
@@ -1256,7 +1293,7 @@ class AIService {
       } else {
         const requestBody: any = {
           model,
-          messages,
+          messages: requestMessages,
           temperature: temperature || 0.7,
           stream: false
         };
@@ -1312,7 +1349,7 @@ class AIService {
   // Claude API格式
   private async callClaudeAPI(
     api: CustomAPIConfig,
-    messages: AIMessage[],
+    messages: RequestMessage[],
     streaming: boolean,
     onStreamChunk?: (chunk: string) => void,
     responseFormat?: 'json_object'
@@ -1321,13 +1358,25 @@ class AIService {
 
     // 转换消息格式：提取system消息，其余转为Claude格式
     let systemPrompt = '';
-    const claudeMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    const claudeMessages: ClaudeMessage[] = [];
 
     for (const msg of messages) {
       if (msg.role === 'system') {
         systemPrompt += (systemPrompt ? '\n\n' : '') + msg.content;
       } else {
-        claudeMessages.push({ role: msg.role as 'user' | 'assistant', content: msg.content });
+        const images = (msg.image || []).map(decodeImageDataUrl);
+        claudeMessages.push({
+          role: msg.role,
+          content: images.length
+            ? [
+                { type: 'text', text: msg.content },
+                ...images.map(({ mimeType, data }) => ({
+                  type: 'image' as const,
+                  source: { type: 'base64' as const, media_type: mimeType, data },
+                })),
+              ]
+            : msg.content,
+        });
       }
     }
 
@@ -1342,7 +1391,7 @@ class AIService {
       model,
       [
         ...(systemPrompt ? [{ content: systemPrompt }] : []),
-        ...claudeMessages.map(m => ({ content: m.content })),
+        ...messages.filter(m => m.role !== 'system'),
       ],
       maxTokens || 8192
     );
@@ -1447,7 +1496,7 @@ class AIService {
   // Gemini API格式
   private async callGeminiAPI(
     api: CustomAPIConfig,
-    messages: AIMessage[],
+    messages: RequestMessage[],
     streaming: boolean,
     onStreamChunk?: (chunk: string) => void,
     responseFormat?: 'json_object'
@@ -1461,7 +1510,7 @@ class AIService {
 
     // 转换为Gemini格式
     let systemInstruction = '';
-    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    const contents: GeminiMessage[] = [];
 
     for (const msg of messages) {
       if (msg.role === 'system') {
@@ -1469,7 +1518,10 @@ class AIService {
       } else {
         contents.push({
           role: msg.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: msg.content }]
+          parts: [
+            { text: msg.content },
+            ...(msg.image || []).map(image => ({ inlineData: decodeImageDataUrl(image) })),
+          ],
         });
       }
     }
@@ -1485,7 +1537,7 @@ class AIService {
       model,
       [
         ...(systemInstruction ? [{ content: systemInstruction }] : []),
-        ...contents.map(c => ({ content: (c.parts || []).map(p => p.text).join('\n') })),
+        ...messages.filter(m => m.role !== 'system'),
       ],
       maxTokens || 8192
     );
@@ -1602,7 +1654,7 @@ class AIService {
     url: string,
     apiKey: string,
     model: string,
-    messages: AIMessage[],
+    messages: OpenAIMessage[],
     temperature: number,
     maxTokens: number,
     onStreamChunk?: (chunk: string) => void,
@@ -1684,7 +1736,7 @@ class AIService {
     apiKey: string,
     model: string,
     systemPrompt: string,
-    messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+    messages: ClaudeMessage[],
     temperature: number,
     maxTokens: number,
     onStreamChunk?: (chunk: string) => void,
@@ -1768,7 +1820,7 @@ class AIService {
     apiKey: string,
     model: string,
     systemInstruction: string,
-    contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+    contents: GeminiMessage[],
     temperature: number,
     maxTokens: number,
     onStreamChunk?: (chunk: string) => void,

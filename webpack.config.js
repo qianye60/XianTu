@@ -123,7 +123,7 @@ export default (env, argv) => {
       new HtmlWebpackPlugin({
         template: './index.html',
         inject: 'body',
-        hash: isProduction,
+        hash: isProduction && !isSingleFile,
         templateParameters: {
           vueScript: isProduction
             ? 'https://unpkg.com/vue@3/dist/vue.global.prod.js'

@@ -138,13 +138,13 @@
             </div>
           </div>
 
-          <input ref="imageInputRef" type="file" multiple accept="image/*" hidden @change="handleImageSelect" />
+          <input ref="imageInputRef" type="file" multiple :accept="acceptedImageTypes.join(',')" hidden @change="handleImageSelect" />
 
           <div class="input-box">
             <div v-if="selectedImages.length > 0" class="thumbs">
-              <div v-for="(image, index) in selectedImages" :key="index" class="thumb">
-                <img :src="getImagePreviewUrl(image)" :alt="image.name" />
-                <button type="button" :aria-label="t('移除图片')" @click="removeImage(index)"><X :size="12" /></button>
+              <div v-for="(image, index) in selectedImages" :key="image.previewUrl" class="thumb">
+                <img :src="image.previewUrl" :alt="image.file.name" />
+                <button type="button" :aria-label="t('移除图片')" :disabled="isAIProcessing" @click="removeImage(index)"><X :size="12" /></button>
               </div>
             </div>
             <textarea
@@ -164,9 +164,20 @@
 
           <button
             type="button"
+            class="attach-image"
+            :disabled="!hasActiveCharacter || isAIProcessing"
+            :title="t('添加图片')"
+            :aria-label="t('添加图片')"
+            @click="imageInputRef?.click()"
+          >
+            <ImagePlus :size="18" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             class="send"
             :class="{ stop: isAIProcessing }"
-            :disabled="isAIProcessing ? false : (!inputText.trim() || !hasActiveCharacter)"
+            :disabled="!isAIProcessing && (!hasActiveCharacter || (!inputText.trim() && !selectedImages.length))"
             :title="isAIProcessing ? t('取消本次请求') : t('发送')"
             :aria-label="isAIProcessing ? t('取消本次请求') : t('发送')"
             @click="isAIProcessing ? cancelCurrentRequest() : sendMessage()"
@@ -265,7 +276,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onActivated, onUnmounted, nextTick, computed, watch } from 'vue';
 import {
-  Loader2, ChevronDown, ScrollText, RotateCcw, Shield, BrainCircuit, Bell, History, FileClock, X
+  Loader2, ChevronDown, ScrollText, RotateCcw, Shield, BrainCircuit, Bell, History, FileClock, ImagePlus, X
 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import { useI18n } from '@/i18n';
@@ -275,7 +286,7 @@ import { useUIStore } from '@/stores/uiStore';
 import { panelBus } from '@/utils/panelBus';
 import { chatBus, type ChatBusPayload } from '@/utils/chatBus';
 import { EnhancedActionQueueManager } from '@/utils/enhancedActionQueue';
-import { AIBidirectionalSystem, getTavernHelper } from '@/utils/AIBidirectionalSystem';
+import { AIBidirectionalSystem, getTavernHelper, type PlayerActionOptions } from '@/utils/AIBidirectionalSystem';
 import { isTavernEnv } from '@/utils/tavern';
 import { toast } from '@/utils/toast';
 import { calculateAgeFromBirthdate } from '@/utils/lifespanCalculator';
@@ -589,43 +600,55 @@ if (!globalWindowState[GLOBAL_HANDLERS_KEY]) {
   globalWindowState[GLOBAL_HANDLERS_KEY] = {};
 }
 
-// 图片上传相关
-const selectedImages = ref<File[]>([]);
+const acceptedImageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+const maxActionImages = 4;
+const maxImageSizeMb = 3;
+const selectedImages = ref<Array<{ file: File; previewUrl: string }>>([]);
 const imageInputRef = ref<HTMLInputElement>();
 
-// 打开图片选择器
-const openImagePicker = () => {
-  imageInputRef.value?.click();
-};
-
-// 处理图片选择
 const handleImageSelect = (event: Event) => {
   const target = event.target as HTMLInputElement;
-  if (target.files && target.files.length > 0) {
-    const newFiles = Array.from(target.files);
-    selectedImages.value.push(...newFiles);
-    console.log('[图片上传] 已选择图片:', newFiles.length, '张');
-    toast.success(`已选择 ${newFiles.length} 张图片`);
+  const files = Array.from(target.files ?? []);
+  target.value = '';
+  if (isAIProcessing.value || !hasActiveCharacter.value) return;
+
+  for (const file of files) {
+    if (selectedImages.value.length >= maxActionImages) {
+      toast.warning(t('每次行动最多可添加 {count} 张图片', { count: maxActionImages }));
+      break;
+    }
+    if (!file.size || !acceptedImageTypes.includes(file.type)) {
+      toast.warning(t('请选择有效的 JPG、PNG 或 WebP 图片'));
+      continue;
+    }
+    if (file.size > maxImageSizeMb * 1024 * 1024) {
+      toast.warning(t('单张图片不能超过 {size} MB', { size: maxImageSizeMb }));
+      continue;
+    }
+    selectedImages.value.push({ file, previewUrl: URL.createObjectURL(file) });
   }
 };
 
-// 移除已选择的图片
 const removeImage = (index: number) => {
-  selectedImages.value.splice(index, 1);
-  toast.info('已移除图片');
+  const [image] = selectedImages.value.splice(index, 1);
+  if (image) URL.revokeObjectURL(image.previewUrl);
 };
 
-// 清空所有图片
 const clearImages = () => {
+  for (const image of selectedImages.value) URL.revokeObjectURL(image.previewUrl);
   selectedImages.value = [];
-  if (imageInputRef.value) {
-    imageInputRef.value.value = '';
-  }
 };
 
-// 获取图片预览 URL
-const getImagePreviewUrl = (file: File): string => {
-  return URL.createObjectURL(file);
+const readActionImage = (file: File): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error(t('无法读取图片 {name}', { name: file.name })));
+    };
+    reader.onerror = () => reject(new Error(t('无法读取图片 {name}', { name: file.name })));
+    reader.readAsDataURL(file);
+  });
 };
 
 // 显示状态变更详情
@@ -1196,7 +1219,8 @@ const retryAIResponse = async (
   userMessage: string,
   character: CharacterProfile,
   previousErrors: string[],
-  maxRetries: number = 2
+  image?: string[],
+  maxRetries = 2
 ): Promise<GM_Response | null> => {
   console.log('[AI响应重试] 开始重试，之前的错误:', previousErrors);
   const resetSnapshot = aiResetToken;
@@ -1248,20 +1272,21 @@ const retryAIResponse = async (
 上次响应的问题：${previousErrors.join(', ')}
 请修正这些问题并确保结构正确。`;
 
-      const options: Record<string, unknown> = {
+      const options: PlayerActionOptions = {
         onProgressUpdate: (progress: string) => {
           console.log('[AI重试进度]', progress);
         },
         useStreaming: useStreaming.value, // 🔥 启用流式传输
         shouldAbort: () => !uiStore.isAIProcessing || aiResetToken !== resetSnapshot,
-        generation_id: retryGenerationId  // 🔥 传递 generation_id
+        generation_id: retryGenerationId,
+        image,
       };
 
       // 非酒馆环境（网页版自定义API）：需要设置 onStreamChunk 才能实时渲染
       if (!isTavernEnvFlag) {
         console.log('[网页版流式-重试] 设置 onStreamChunk 回调');
         resetStreamParseState(); // 重置解析状态
-        (options as any).onStreamChunk = (chunk: string) => {
+        options.onStreamChunk = (chunk: string) => {
           if (!useStreaming.value || !chunk) return;
           console.log('[网页版流式-重试] 收到chunk:', chunk.length, '字符');
           handleStreamChunk(chunk);
@@ -1370,7 +1395,7 @@ const selectActionOption = (option: string) => {
 };
 
 const sendMessage = async () => {
-  if (!inputText.value.trim()) return;
+  if (!inputText.value.trim() && !selectedImages.value.length) return;
   if (isAIProcessing.value) {
     toast.warning('AI正在处理中，请稍等...');
     return;
@@ -1401,52 +1426,32 @@ const sendMessage = async () => {
     }
   }
 
-  // 🔥 在发送消息前备份到"上次对话"（用于回滚）
-  if (gameStateStore.conversationAutoSaveEnabled) {
-    try {
-      await characterStore.saveToSlot('上次对话');
-      console.log('[上次对话] 已在发送消息前备份当前状态');
-    } catch (backupError) {
-      console.warn('[上次对话] 备份失败（非致命）:', backupError);
-      // 备份失败不阻止发送消息
-    }
+  const imageFiles = selectedImages.value.map(({ file }) => file);
+
+  const userMessage = inputText.value.trim();
+  console.log('[前端] 用户输入 inputText.value:', inputText.value);
+  console.log('[前端] 处理后 userMessage:', userMessage);
+
+  // 🔍 仅用于UI展示：记录本回合“实际发送给AI”的用户输入（不写入存档/记忆）
+  uiStore.lastSentUserIntentText = userMessage || t('提交了图片');
+  if (lastSelectedActionOption.value && userMessage === lastSelectedActionOption.value) {
+    uiStore.lastSentUserIntentSource = 'action_option';
+  } else if (lastSelectedActionOption.value && userMessage.includes(lastSelectedActionOption.value)) {
+    uiStore.lastSentUserIntentSource = 'mixed';
+  } else if (userMessage) {
+    uiStore.lastSentUserIntentSource = 'manual';
+  } else {
+    uiStore.lastSentUserIntentSource = 'unknown';
   }
-
-	  const userMessage = inputText.value.trim();
-	  console.log('[前端] 用户输入 inputText.value:', inputText.value);
-	  console.log('[前端] 处理后 userMessage:', userMessage);
-
-	  // 🔍 仅用于UI展示：记录本回合“实际发送给AI”的用户输入（不写入存档/记忆）
-	  uiStore.lastSentUserIntentText = userMessage;
-	  if (lastSelectedActionOption.value && userMessage === lastSelectedActionOption.value) {
-	    uiStore.lastSentUserIntentSource = 'action_option';
-	  } else if (lastSelectedActionOption.value && userMessage.includes(lastSelectedActionOption.value)) {
-	    uiStore.lastSentUserIntentSource = 'mixed';
-	  } else if (userMessage) {
-	    uiStore.lastSentUserIntentSource = 'manual';
-	  } else {
-	    uiStore.lastSentUserIntentSource = 'unknown';
-	  }
 
   // 获取动作队列中的文本
   const actionQueueText = actionQueue.getActionPrompt();
   console.log('[前端] 动作队列 actionQueueText:', actionQueueText);
 
-  let finalUserMessage = '';
-  if (userMessage) {
-    const combinedAction = actionQueueText ? `${userMessage}\n\n${actionQueueText}` : userMessage;
-    finalUserMessage = `<行动趋向>${combinedAction}</行动趋向>
-`;
-  } else {
-    finalUserMessage = actionQueueText ? `<行动趋向>${actionQueueText}</行动趋向>
-` : '';
-  }
+  const actionText = userMessage || t('请结合随附图片继续当前行动。');
+  const combinedAction = actionQueueText ? `${actionText}\n\n${actionQueueText}` : actionText;
+  const finalUserMessage = `<行动趋向>${combinedAction}</行动趋向>\n`;
   console.log('[前端] 最终发送 finalUserMessage:', finalUserMessage);
-
-  // 清空动作队列（动作已经添加到消息中）
-  if (actionQueueText) {
-    actionQueue.clearActions();
-  }
 
   // 重置输入框高度
   nextTick(() => {
@@ -1476,12 +1481,30 @@ const sendMessage = async () => {
     }
 
     try {
-      const options: Record<string, unknown> = {
+      const image = imageFiles.length ? await Promise.all(imageFiles.map(readActionImage)) : undefined;
+      if (!uiStore.isAIProcessing || aiResetToken !== resetSnapshot) return;
+
+      // 发送前备份到「上次对话」以供回滚。
+      if (gameStateStore.conversationAutoSaveEnabled) {
+        try {
+          await characterStore.saveToSlot('上次对话');
+        } catch (backupError) {
+          console.warn('[上次对话] 备份失败（非致命）:', backupError);
+        }
+      }
+      if (!uiStore.isAIProcessing || aiResetToken !== resetSnapshot) return;
+
+      if (actionQueueText) {
+        actionQueue.clearActions();
+      }
+
+      const options: PlayerActionOptions = {
         onProgressUpdate: (progress: string) => {
           console.log('[AI进度]', progress);
         },
         useStreaming: useStreaming.value,
         shouldAbort: () => !uiStore.isAIProcessing || aiResetToken !== resetSnapshot,
+        image,
       };
 
       // 酒馆环境：流式通过事件系统处理（STREAM_TOKEN_RECEIVED_INCREMENTALLY）
@@ -1489,7 +1512,7 @@ const sendMessage = async () => {
       if (!isTavernEnvFlag) {
         console.log('[网页版流式] 设置 onStreamChunk 回调');
         resetStreamParseState(); // 重置解析状态
-        (options as any).onStreamChunk = (chunk: string) => {
+        options.onStreamChunk = (chunk: string) => {
           if (!useStreaming.value || !chunk) return;
           console.log('[网页版流式] 收到chunk:', chunk.length, '字符');
           handleStreamChunk(chunk);
@@ -1500,12 +1523,6 @@ const sendMessage = async () => {
       const generationId = `gen_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
       uiStore.setCurrentGenerationId(generationId);
       options.generation_id = generationId;
-
-      // 添加图片上传支持
-      if (selectedImages.value.length > 0) {
-        options.image = selectedImages.value;
-        console.log('[图片上传] 将发送', selectedImages.value.length, '张图片');
-      }
 
       aiResponse = await bidirectionalSystem.processPlayerAction(
         finalUserMessage,
@@ -1530,7 +1547,8 @@ const sendMessage = async () => {
           const retryResponse = await retryAIResponse(
             finalUserMessage,
             character,
-            validation.errors
+            validation.errors,
+            image
           );
 
           if (!uiStore.isAIProcessing || aiResetToken !== resetSnapshot) {
@@ -1720,7 +1738,7 @@ const sendMessage = async () => {
     persistAIProcessingState();
   } finally {
     // 🔥 兜底机制：确保状态一定被清除
-    if (isAIProcessing.value) {
+    if (isAIProcessing.value && aiResetToken === resetSnapshot) {
       console.warn('[AI响应处理] finally块：状态未清除，强制清除（兜底）');
       uiStore.setAIProcessing(false);
       streamingMessageIndex.value = null;
@@ -1766,7 +1784,7 @@ const formatCurrentTime = (): string => {
 };
 
 const handleKeyDown = (event: KeyboardEvent) => {
-  if (event.key === 'Enter' && !event.shiftKey) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     sendMessage();
   }
@@ -1873,9 +1891,11 @@ const initializePanelForSave = async () => {
 // 重置面板状态以进行存档切换
 const resetPanelState = () => {
   console.log('[主面板] 检测到存档切换，正在重置面板状态...');
+  aiResetToken += 1;
   actionQueue.clearActions();
   // currentNarrative 现在自动显示最新短期记忆
   inputText.value = '';
+  clearImages();
   latestMessageText.value = null;
 
   // --- 重置命令日志相关状态 ---
@@ -2022,6 +2042,7 @@ onUnmounted(() => {
 
   chatBus.off('prefill', handleChatPrefill);
   chatBus.off('send', handleChatSend);
+  clearImages();
 
   if (!isTavernEnvFlag) {
     return;
@@ -2541,6 +2562,29 @@ const syncGameState = async () => {
 .input-row.focused .input-box {
   border-color: rgba(var(--cc-gold-rgb), 0.55);
   box-shadow: 0 0 0 3px rgba(var(--cc-gold-rgb), 0.08);
+}
+
+.attach-image {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 42px;
+  height: 42px;
+  border: 1px solid var(--cc-border);
+  border-radius: 6px;
+  background: var(--gm-block);
+  color: var(--cc-gold);
+  cursor: pointer;
+}
+
+.attach-image:hover:not(:disabled) {
+  border-color: var(--cc-gold);
+}
+
+.attach-image:disabled,
+.thumb button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .thinking-control-row {
