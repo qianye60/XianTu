@@ -77,7 +77,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { Package, User, Users, BookOpen, Zap, Brain, Map, Save, Settings, Home, Bell, Database, Clock, FileText, Plug, Heart, Shield, Hammer, X, BadgeCheck, Images } from 'lucide-vue-next';
+import { Package, User, Users, BookOpen, Zap, Brain, Map, Save, Settings, Home, Bell, Database, Clock, FileText, Plug, Heart, Shield, Hammer, X, BadgeCheck, Images, Shirt } from 'lucide-vue-next';
 import { useCharacterStore } from '@/stores/characterStore';
 import { toast } from '@/utils/toast';
 import { useUIStore } from '@/stores/uiStore';
@@ -155,6 +155,7 @@ const navSections = computed<Array<{ title: string; short: string; items: NavIte
       items: [
         { key: 'details', label: '人物属性', desc: '修为境界状态', icon: User, path: '/game/character-details', onClick: handleCharacterDetails },
         { key: 'inventory', label: '背包物品', desc: '管理道具装备', icon: Package, path: '/game/inventory', onClick: handleInventory },
+        { key: 'wardrobe', label: '衣物间', desc: '管理剧情用的衣物参考图', icon: Shirt, path: '/game/wardrobe', onClick: () => router.push('/game/wardrobe'), disabled: !activeCharacter.value },
       ],
     },
     {

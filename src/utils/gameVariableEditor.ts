@@ -11,6 +11,8 @@ const PROTECTED_PREFIXES = [
   '系统.历史',
   '系统.图廊',
   '系统.人物形象',
+  '系统.主角形象',
+  '系统.衣物间',
 ];
 
 export function describeVariablePath(path: string): string {

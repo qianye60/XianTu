@@ -29,7 +29,7 @@ import { ensureSystemConfigHasNsfw } from '@/utils/nsfw';
 import { isSaveDataV3, migrateSaveDataToLatest } from '@/utils/saveMigration';
 import { normalizeInventoryCurrencies } from '@/utils/currencySystem';
 import { detectPlayerSectLeadership } from '@/utils/sectLeadershipUtils';
-import { normalizeNpcVisuals } from '@/services/npcVisualReferences';
+import { normalizeNpcVisuals, normalizePlayerVisuals, normalizeWardrobe, type PlayerVisuals, type WardrobeItem } from '@/services/npcVisualReferences';
 
 function buildTechniqueProgress(inventory: Inventory | null) {
   const progress: Record<string, { 熟练度: number; 已解锁技能: string[] }> = {};
@@ -140,6 +140,8 @@ interface GameState {
   narrativeHistory: GameMessage[] | null;
   imageGallery: import('@/services/imagePlaceholders').StoryImageRecord[];
   npcVisuals: import('@/services/npcVisualReferences').NpcVisualLibrary;
+  playerVisuals: PlayerVisuals;
+  wardrobe: WardrobeItem[];
   isGameLoaded: boolean;
 
   // 三千大道系统
@@ -203,6 +205,8 @@ export const useGameStateStore = defineStore('gameState', {
     narrativeHistory: [],
     imageGallery: [],
     npcVisuals: {},
+    playerVisuals: {},
+    wardrobe: [],
     isGameLoaded: false,
 
     // 其他游戏系统
@@ -385,6 +389,8 @@ export const useGameStateStore = defineStore('gameState', {
       const narrativeHistory: GameMessage[] = Array.isArray(v3?.系统?.历史?.叙事) ? deepCopy(v3.系统.历史.叙事) : [];
       const imageGallery = Array.isArray(v3?.系统?.图廊) ? deepCopy(v3.系统.图廊) : [];
       const npcVisuals = normalizeNpcVisuals(v3?.系统?.人物形象, relationships);
+      const playerVisuals = normalizePlayerVisuals(v3?.系统?.主角形象);
+      const wardrobe = normalizeWardrobe(v3?.系统?.衣物间);
 
       const daoSystem = v3?.角色?.大道 ? deepCopy(v3.角色.大道) : null;
       const eventSystem: EventSystem | null = v3?.社交?.事件 ? deepCopy(v3.社交.事件) : null;
@@ -443,6 +449,8 @@ export const useGameStateStore = defineStore('gameState', {
       this.narrativeHistory = narrativeHistory;
       this.imageGallery = imageGallery;
       this.npcVisuals = npcVisuals;
+      this.playerVisuals = playerVisuals;
+      this.wardrobe = wardrobe;
 
       // 系统模块
       this.thousandDao = daoSystem ? deepCopy(daoSystem) : null;
@@ -654,6 +662,8 @@ export const useGameStateStore = defineStore('gameState', {
           历史: { 叙事: this.narrativeHistory || [] },
           图廊: this.imageGallery || [],
           人物形象: normalizeNpcVisuals(this.npcVisuals, this.relationships),
+          主角形象: normalizePlayerVisuals(this.playerVisuals),
+          衣物间: normalizeWardrobe(this.wardrobe),
           扩展:
             this.systemExtension && typeof this.systemExtension === 'object' && !Array.isArray(this.systemExtension)
               ? this.systemExtension
@@ -680,6 +690,8 @@ export const useGameStateStore = defineStore('gameState', {
           },
           图廊: { 条数: imageCount, 说明: '图廊图片受保护，不在此展开' },
           人物形象: { 条数: Object.keys(v3.系统.人物形象 || {}).length, 说明: '人物图片受保护，不在此展开' },
+          主角形象: { 说明: '主角图片受保护，不在此展开' },
+          衣物间: { 条数: this.wardrobe.length, 说明: '衣物图片受保护，不在此展开' },
         };
       }
 
@@ -785,6 +797,8 @@ export const useGameStateStore = defineStore('gameState', {
       this.narrativeHistory = [];
       this.imageGallery = [];
       this.npcVisuals = {};
+      this.playerVisuals = {};
+      this.wardrobe = [];
       this.isGameLoaded = false;
 
       // 重置其他系统数据

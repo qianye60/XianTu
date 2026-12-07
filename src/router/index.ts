@@ -59,6 +59,7 @@ import PromptsPage from '../views/game/PromptsPage.vue';
 import PromptManagementPanel from '../components/dashboard/PromptManagementPanel.vue';
 import ApiPage from '../views/game/ApiPage.vue';
 import GalleryPage from '../views/game/GalleryPage.vue';
+import WardrobePage from '../views/game/WardrobePage.vue';
 import AccountPage from '../views/game/AccountPage.vue';
 
 const routes = [
@@ -112,6 +113,11 @@ const routes = [
         path: 'gallery',
         name: 'Gallery',
         component: GalleryPage,
+      },
+      {
+        path: 'wardrobe',
+        name: 'Wardrobe',
+        component: WardrobePage,
       },
       {
         path: 'character-details',

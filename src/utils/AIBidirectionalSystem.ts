@@ -25,9 +25,9 @@ import { isSaveDataV3, migrateSaveDataToLatest } from './saveMigration';
 import { parseJsonSmart } from '@/utils/jsonExtract';
 import type { APIUsageType } from '@/stores/apiManagementStore';
 import { buildJudgementRound, formatJudgementBlock } from '@/utils/judgement';
-import { ensureStoryImages, harvestStoryImages, IMAGE_PROMPT_RULES, parseStoryImagesFromObject, type ParsedImage } from '@/services/imagePlaceholders';
+import { buildImagePromptRules, ensureStoryImages, harvestStoryImages, IMAGE_PROMPT_RULES, parseStoryImagesFromObject, type ParsedImage } from '@/services/imagePlaceholders';
 import { createStoryImageRecords, resolveImageApi, runPendingStoryImages } from '@/services/storyImageRunner';
-import { inferStoryNpcNames } from '@/services/npcVisualReferences';
+import { inferStoryNpcNames, isPlayerReference, normalizeWardrobeName, resolveStoryOutfits, VISUAL_SAVE_FIELDS } from '@/services/npcVisualReferences';
 import type { GenerateOptions } from '@/services/aiService';
 import { calculateFinalAttributes } from '@/utils/attributeCalculation';
 import type { InnateAttributes } from '@/types/game';
@@ -519,8 +519,7 @@ class AIBidirectionalSystemClass {
       // 发送给 AI 的状态：严格使用 V3 五域结构（命令 key 也必须按此结构输出）
       const stateForAI = cloneDeep(v3);
       if (stateForAI.系统) {
-        delete stateForAI.系统.图廊;
-        delete stateForAI.系统.人物形象;
+        for (const field of VISUAL_SAVE_FIELDS) delete stateForAI.系统[field];
       }
       if (stateForAI.社交?.记忆) {
         // 移除短期和隐式中期记忆，以优化AI上下文（短期记忆单独发送）
@@ -666,7 +665,8 @@ class AIBidirectionalSystemClass {
       const shortTermMemoryForPrompt = Array.isArray(shortTermMemory) ? [...shortTermMemory] : [];
       await this.maybeTriggerScheduledWorldEvent({ v3, stateForAI, shortTermMemoryForPrompt });
 
-      const assembledPrompt = await assembleSystemPrompt(activePrompts, uiStore.actionOptionsPrompt, stateForAI);
+      const wardrobeNames = gameStateStore.wardrobe.map((item) => item.name);
+      const assembledPrompt = await assembleSystemPrompt(activePrompts, uiStore.actionOptionsPrompt, stateForAI, wardrobeNames);
 
       const midTermFormat = readMemoryFormatSetting('midTermFormat');
       const focusedNpcPrompt = this.buildFocusedNpcPrompt(stateForAI)
@@ -721,7 +721,7 @@ ${stateJsonString}
               getPrompt('playerPersonality'),
             ]);
             const stepRules = stepRulesRaw.trim();
-            const imageRules = resolveImageApi() ? `\n\n${IMAGE_PROMPT_RULES}\n本步骤只输出正文，插图请使用正文标记。` : '';
+            const imageRules = resolveImageApi() ? `\n\n${buildImagePromptRules(wardrobeNames)}\n本步骤只输出正文，插图请使用正文标记。` : '';
             const styleBlock = [styleNarrativePrompt, playerPersonalityPrompt].map((s) => s.trim()).filter(Boolean).join('\n\n');
             // 🔥 添加精简版存档数据，用于叙事判定（知道玩家装备、状态、NPC关系等）
             const narrativeStateJson = stateJsonString;
@@ -1242,12 +1242,25 @@ ${step1Text}
       if (!isInitialization) {
         system.图廊 = game.imageGallery.slice();
         system.人物形象 = game.npcVisuals;
+        system.主角形象 = game.playerVisuals;
+        system.衣物间 = game.wardrobe;
       }
       if (imageNarrativeIndex !== undefined) {
-        const images = storyImages.map((image) => ({
-          ...image,
-          npcNames: image.npcNames ?? inferStoryNpcNames(textContent, v3.社交?.关系),
-        }));
+        const playerName = v3.角色?.身份?.名字;
+        const images = storyImages.map((image) => {
+          const outfits = resolveStoryOutfits(image.outfits, image.prompt, system.衣物间 || []);
+          const includePlayer = image.includePlayer ?? (
+            outfits.some((outfit) => isPlayerReference(outfit.wearer, playerName))
+            || /主角|玩家|\b(?:player|protagonist)\b/i.test(image.prompt)
+            || Boolean(playerName && normalizeWardrobeName(image.prompt).includes(normalizeWardrobeName(playerName)))
+          );
+          return {
+            ...image,
+            outfits,
+            includePlayer,
+            npcNames: image.npcNames ?? inferStoryNpcNames(textContent, v3.社交?.关系),
+          };
+        });
         if (images.length) {
           (system.图廊 ??= []).push(...createStoryImageRecords(images, imageNarrativeIndex));
         }
@@ -1382,7 +1395,7 @@ ${step1Text}
     if (protectionMode === 'skeleton') {
       const allowedRoots = ['元数据', '角色', '社交', '世界', '系统'] as const;
       const isV3Path = (p: string) => allowedRoots.some((root) => p === root || p.startsWith(`${root}.`));
-      const forbiddenPrefixes = ['社交.记忆', '系统.历史.叙事', '系统.人物形象', '系统.图廊'];
+      const forbiddenPrefixes = ['社交.记忆', '系统.历史.叙事', ...VISUAL_SAVE_FIELDS.map((field) => `系统.${field}`)];
       const validActions = new Set(['set', 'add', 'push', 'delete', 'pull']);
 
       preprocessedCommands.forEach((cmd, index) => {
@@ -2631,8 +2644,7 @@ ${saveDataJson}`, role: 'system', depth: 4, position: 'in_chat' },
       delete (simplified as any).系统.历史.叙事;
     }
     if ((simplified as any).系统) {
-      delete (simplified as any).系统.图廊;
-      delete (simplified as any).系统.人物形象;
+      for (const field of VISUAL_SAVE_FIELDS) delete (simplified as any).系统[field];
     }
 
     // 🔥 修复：移除短期和隐式中期记忆（正确路径是 社交.记忆）

@@ -68,6 +68,8 @@ export function createStoryImageRecords(images: ParsedImage[], narrativeIndex: n
     prompt: image.prompt,
     size: image.size,
     npcNames: image.npcNames,
+    includePlayer: image.includePlayer,
+    outfits: image.outfits,
     status: 'pending',
     dataUrl: '',
     error: '',
@@ -122,7 +124,11 @@ export async function runPendingStoryImages() {
       toast.info(`正在用 ${api.name} 生成剧情插图…`);
       let patch: Partial<StoryImageRecord>;
       try {
-        const references = buildStoryImageReferences(item, game.relationships, game.npcVisuals, game.imageGallery);
+        const references = buildStoryImageReferences(
+          item, game.relationships, game.npcVisuals, game.imageGallery,
+          { name: game.character?.名字 || '主角', visuals: game.playerVisuals },
+          game.wardrobe,
+        );
         const image = await generateStoryImage(api, item.prompt, item.size, item.idempotencyKey, references);
         patch = { status: 'done', dataUrl: image.dataUrl, seed: image.seed, error: '' };
       } catch (error) {

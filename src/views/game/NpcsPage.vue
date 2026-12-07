@@ -232,7 +232,7 @@
               <p v-else-if="!currencies.length" class="gm-muted">身无长物。</p>
             </template>
 
-            <NpcVisualPanel v-else-if="tab === 'visuals'" :npc-key="selected.relationshipKey" :name="selected.名字" />
+            <CharacterVisualPanel v-else-if="tab === 'visuals'" :npc-key="selected.relationshipKey" :name="selected.名字" />
 
             <!-- 私密 -->
             <template v-else-if="tab === 'private'">
@@ -298,7 +298,7 @@ import VitalRow from '@/components/game/VitalRow.vue';
 import RadarChart from '@/components/game/RadarChart.vue';
 import QualityText from '@/components/game/QualityText.vue';
 import SplendorProfile from '@/components/game/SplendorProfile.vue';
-import NpcVisualPanel from '@/components/game/NpcVisualPanel.vue';
+import CharacterVisualPanel from '@/components/game/CharacterVisualPanel.vue';
 import { splendorFromNpc } from '@/utils/splendor';
 
 defineOptions({ name: 'NpcsPage' });

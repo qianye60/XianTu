@@ -1,4 +1,8 @@
 <template>
+  <label v-if="npcKey === undefined" class="appearance">
+    <span class="gm-label">生成用外貌</span>
+    <textarea v-model="appearance" class="cc-input" rows="3" :disabled="!!pending" placeholder="填写五官、发型或衣着。留空会读取存档里的外貌资料。" />
+  </label>
   <div class="visuals">
     <section v-for="item in slots" :key="item.kind" class="visual">
       <h4 class="gm-label">{{ item.label }}</h4>
@@ -25,29 +29,35 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Loader2, Sparkles, Upload } from 'lucide-vue-next';
 import { useGameStateStore } from '@/stores/gameStateStore';
 import { useCharacterStore } from '@/stores/characterStore';
-import { setNpcVisual } from '@/services/npcVisualService';
+import { describePlayerAppearance, setCharacterVisual } from '@/services/characterVisualService';
 import type { NpcVisualKind } from '@/services/npcVisualReferences';
 import { confirmDialog } from '@/composables/useDialog';
 import { toast } from '@/utils/toast';
 
-const props = defineProps<{ npcKey: string; name: string }>();
+const props = defineProps<{ npcKey?: string; name: string }>();
 const game = useGameStateStore();
 const characters = useCharacterStore();
-const pictures = computed(() => game.npcVisuals[props.npcKey]);
+const pictures = computed(() => props.npcKey === undefined ? game.playerVisuals : game.npcVisuals[props.npcKey]);
+const appearanceDraft = ref<string>();
+const appearance = computed({
+  get: () => appearanceDraft.value ?? game.playerVisuals.appearance ?? describePlayerAppearance(game.character, game.body),
+  set: (value: string) => { appearanceDraft.value = value; },
+});
+watch(() => characters.rootState.当前激活存档, () => { appearanceDraft.value = undefined; });
 const slots = [{ kind: 'avatar', label: '头像' }, { kind: 'fullBody', label: '全身像' }] as const;
 const picker = ref<HTMLInputElement>();
 const pending = ref<NpcVisualKind>();
-let uploadTarget: { key: string; kind: NpcVisualKind; save: typeof characters.rootState.当前激活存档 } | undefined;
+let uploadTarget: { key?: string; kind: NpcVisualKind; save: typeof characters.rootState.当前激活存档 } | undefined;
 
 async function update(kind: NpcVisualKind, source: 'generate' | File | null, key = props.npcKey) {
   if (pending.value) return;
   pending.value = kind;
   try {
-    await setNpcVisual(key, kind, source);
+    await setCharacterVisual(key, kind, source, key === undefined ? appearance.value : undefined);
     toast.success(source ? '人物形象已保存' : '人物图片已移除');
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '人物图片处理失败');
@@ -82,6 +92,15 @@ async function remove(kind: NpcVisualKind, label: string) {
 </script>
 
 <style scoped>
+.appearance {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.9rem;
+}
+.appearance textarea {
+  min-width: 0;
+  resize: vertical;
+}
 .visuals {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

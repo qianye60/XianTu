@@ -2,7 +2,7 @@ import { getPrompt } from '@/services/defaultPrompts';
 import { SAVE_DATA_STRUCTURE, stripNsfwContent } from './definitions/dataDefinitions';
 import { isTavernEnv } from '@/utils/tavern';
 import { getNsfwSettingsFromStorage } from '@/utils/nsfw';
-import { IMAGE_PROMPT_RULES } from '@/services/imagePlaceholders';
+import { buildImagePromptRules } from '@/services/imagePlaceholders';
 import { resolveImageApi } from '@/services/storyImageRunner';
 
 // 导出常用的规则常量
@@ -19,7 +19,8 @@ export { SAVE_DATA_STRUCTURE as DATA_STRUCTURE_DEFINITIONS };
 export async function assembleSystemPrompt(
   activePrompts: string[],
   customActionPrompt?: string,
-  gameState?: any
+  gameState?: any,
+  wardrobeNames: string[] = [],
 ): Promise<string> {
   // 所有提示词都使用 getPrompt() 获取，支持用户自定义
   const [
@@ -80,7 +81,7 @@ export async function assembleSystemPrompt(
   }
 
   if (resolveImageApi()) {
-    promptSections.push(IMAGE_PROMPT_RULES);
+    promptSections.push(buildImagePromptRules(wardrobeNames));
   }
 
   if (activePrompts.includes('eventSystem')) {

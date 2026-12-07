@@ -1,9 +1,12 @@
 /** 剧情正文里的插图标记，以及 NAI / GPT 生图请求体。 */
+import type { OutfitReference } from './npcVisualReferences';
 
 export interface ParsedImage {
   prompt: string;
   size: string;
   npcNames?: string[];
+  includePlayer?: boolean;
+  outfits?: OutfitReference[];
 }
 
 export interface StoryImageRecord extends ParsedImage {
@@ -27,10 +30,10 @@ export const IMAGE_PROMPT_RULES = `
 本局已开启生图。有外景、人物对峙、战斗、法术、仪式或关键道具登场的回合，必须额外给出画面（优先 JSON 字段，其次正文标记）：
 
 推荐（不会破坏 JSON）：
-"story_image":{"prompt":"1 young man, half body, sharp fox eyes, black hair tied with a white jade pin, layered white silk robe with silver cloud embroidery, right hand resting on a bronze sword, standing before a mossy stone stele, misty pine forest behind, cool morning light from the left, face large and detailed","size":"832x1216","npc_names":["陆沉"]}
+"story_image":{"prompt":"The player and Lu Chen, knee-up, by a mossy stone stele. Lu Chen on the right wears the named robe and rests his hand on a bronze sword. The player stands to the left, facing him. Misty pines and cool morning light.","size":"832x1216","npc_names":["陆沉"],"include_player":true,"outfits":[{"name":"流云袍","wearer":"陆沉"}]}
 
 或在 text 正文末尾单独一行（属性必须用单引号）：
-[[image prompt='同上这样的具体画面' size='832x1216' npcs='陆沉']]
+[[image prompt='同上这样的具体画面' size='832x1216' npcs='陆沉' player='true' outfits='流云袍@陆沉']]
 
 规则：
 1. prompt 用英文写看得见的画面，要具体，不要一句概括，不要剧情解说、心理独白或对话框。
@@ -41,7 +44,14 @@ export const IMAGE_PROMPT_RULES = `
 6. 纯对话、纯内心、无画面推进的回合可以不插；其余有画面的回合默认都要插，每回合最多 1 个。
 7. 禁止写成 [[image prompt="..."]]（双引号会破坏 JSON）。
 8. npc_names（正文标记用 npcs，两个名字用逗号隔开）只列画面中实际出镜的 NPC，照抄剧情与存档的完整姓名。prompt 中按相同顺序写出各人的姓名、站位和动作，方便对应参考图。不要填玩家、只被提到的人、别称或示例中的姓名。没有 NPC 出镜时写空数组，或 npcs=''。
+9. 主角实际出镜时写 include_player=true（标记用 player='true'），否则写 false。画面有用到衣物间里的衣物才写入 outfits，name 使用登记的完整衣名，wearer 填「主角」或 NPC 全名；陈列或手持的衣物可省略 wearer。标记写法是 outfits='衣名@穿着者,另一件衣名'。画面没有登记衣物时写空数组或 outfits=''。这些字段只写名称和出镜信息，由客户端附上图片。
 `.trim();
+
+export function buildImagePromptRules(wardrobeNames: string[]): string {
+  return wardrobeNames.length
+    ? `${IMAGE_PROMPT_RULES}\n本回合衣物间登记的衣名（用于匹配参考图）：${JSON.stringify(wardrobeNames)}`
+    : IMAGE_PROMPT_RULES;
+}
 
 const ALLOWED_SIZES = ['1024x1024', '832x1216', '1216x832'] as const;
 
@@ -51,11 +61,8 @@ export function normalizeImageSize(raw: string): string {
 }
 
 function readAttr(source: string, key: string): string {
-  const single = source.match(new RegExp(`${key}\\s*=\\s*'([^']*)'`, 'i'));
-  if (single?.[1]) return single[1].trim();
-  const quoted = source.match(new RegExp(`${key}\\s*=\\s*"([^"]*)"`, 'i'));
-  if (quoted?.[1]) return quoted[1].trim();
-  return '';
+  const attr = source.match(new RegExp(`(?:^|\\s)${key}\\s*=\\s*(?:'([^']*)'|"([^"]*)")`, 'i'));
+  return (attr?.[1] ?? attr?.[2] ?? '').trim();
 }
 
 function removeBrokenTail(reply: string): string {
@@ -72,15 +79,41 @@ function readNpcNames(value: unknown): string[] | undefined {
   return [...new Set(names.flatMap((name) => typeof name === 'string' && name.trim() ? [name.trim()] : []))].slice(0, 2);
 }
 
-function pushImage(images: ParsedImage[], prompt: string, size = '', npcNames?: string[]): void {
+function readPlayer(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  return value === 'true' ? true : value === 'false' ? false : undefined;
+}
+
+function readOutfits(value: unknown): OutfitReference[] | undefined {
+  if (value === undefined) return undefined;
+  const rows: unknown[] = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,，、]/) : [];
+  return rows.flatMap((item) => {
+    const row = typeof item === 'string'
+      ? { name: item.split('@')[0], wearer: item.split('@')[1] }
+      : item as { name?: unknown; wearer?: unknown } | null;
+    const name = typeof row?.name === 'string' ? row.name.trim() : '';
+    const wearer = typeof row?.wearer === 'string' ? row.wearer.trim() : '';
+    return name ? [{ name, ...(wearer ? { wearer } : {}) }] : [];
+  });
+}
+
+type ImageMetadata = Pick<ParsedImage, 'npcNames' | 'includePlayer' | 'outfits'>;
+
+function pushImage(images: ParsedImage[], prompt: string, size = '', metadata: ImageMetadata = {}): void {
   const cleaned = String(prompt || '').trim();
   if (!cleaned) return;
   const existing = images.find((item) => item.prompt === cleaned);
   if (existing) {
-    existing.npcNames ??= npcNames;
+    existing.npcNames ??= metadata.npcNames;
+    existing.includePlayer ??= metadata.includePlayer;
+    existing.outfits ??= metadata.outfits;
     return;
   }
-  images.push({ prompt: cleaned, size: normalizeImageSize(size), ...(npcNames ? { npcNames } : {}) });
+  const image: ParsedImage = { prompt: cleaned, size: normalizeImageSize(size) };
+  if (metadata.npcNames !== undefined) image.npcNames = metadata.npcNames;
+  if (metadata.includePlayer !== undefined) image.includePlayer = metadata.includePlayer;
+  if (metadata.outfits !== undefined) image.outfits = metadata.outfits;
+  images.push(image);
 }
 
 /** 从 JSON 对象里抽出 story_image / image 等字段。 */
@@ -101,7 +134,11 @@ export function parseStoryImagesFromObject(obj: unknown): ParsedImage[] {
         images,
         String(item.prompt || item.画面 || item.description || ''),
         String(item.size || item.尺寸 || ''),
-        readNpcNames(item.npc_names ?? item.npcNames),
+        {
+          npcNames: readNpcNames(item.npc_names ?? item.npcNames),
+          includePlayer: readPlayer(item.include_player ?? item.includePlayer),
+          outfits: readOutfits(item.outfits),
+        },
       );
     }
   };
@@ -138,7 +175,12 @@ export function parseImagePlaceholders(reply: string): ParsedImage[] {
     }
     const prompt = readAttr(attrs, 'prompt');
     const hasNpcAttr = /(?:^|\s)npcs\s*=/i.test(attrs);
-    if (prompt) pushImage(images, prompt, readAttr(attrs, 'size'), hasNpcAttr ? readNpcNames(readAttr(attrs, 'npcs')) : undefined);
+    const hasOutfitsAttr = /(?:^|\s)outfits\s*=/i.test(attrs);
+    if (prompt) pushImage(images, prompt, readAttr(attrs, 'size'), {
+      npcNames: hasNpcAttr ? readNpcNames(readAttr(attrs, 'npcs')) : undefined,
+      includePlayer: readPlayer(readAttr(attrs, 'player')),
+      outfits: hasOutfitsAttr ? readOutfits(readAttr(attrs, 'outfits')) : undefined,
+    });
     match = regex.exec(source);
   }
   return images.slice(0, 1);
@@ -170,12 +212,12 @@ export function harvestStoryImages(input: {
   obj?: unknown;
 }): { text: string; images: ParsedImage[] } {
   const images: ParsedImage[] = [];
-  for (const item of parseStoryImagesFromObject(input.obj)) pushImage(images, item.prompt, item.size, item.npcNames);
+  for (const item of parseStoryImagesFromObject(input.obj)) pushImage(images, item.prompt, item.size, item);
   if (input.text) {
-    for (const item of parseImagePlaceholders(input.text)) pushImage(images, item.prompt, item.size, item.npcNames);
+    for (const item of parseImagePlaceholders(input.text)) pushImage(images, item.prompt, item.size, item);
   }
   if (input.raw && input.raw !== input.text) {
-    for (const item of parseImagePlaceholders(input.raw)) pushImage(images, item.prompt, item.size, item.npcNames);
+    for (const item of parseImagePlaceholders(input.raw)) pushImage(images, item.prompt, item.size, item);
   }
   return {
     text: stripImagePlaceholders(input.text || ''),

@@ -6,6 +6,7 @@
  * - 加载时比较本地与云端版本，冲突必须交给玩家决定，不能静默覆盖
  */
 import type { SaveData, SaveSlot } from '@/types/game';
+import { VISUAL_SAVE_FIELDS } from '@/services/npcVisualReferences';
 
 export type CloudSyncInfo = NonNullable<SaveSlot['云端同步信息']>;
 
@@ -46,8 +47,7 @@ export function filterSaveDataForCloud(saveData: SaveData | null): SaveData | nu
   // V3: 系统.历史.叙事；兼容旧结构: 历史.叙事 / 叙事历史 / 对话历史
   if (filtered?.系统?.历史 && typeof filtered.系统.历史 === 'object') delete filtered.系统.历史.叙事;
   if (filtered?.系统 && typeof filtered.系统 === 'object') {
-    delete filtered.系统.图廊;
-    delete filtered.系统.人物形象;
+    for (const field of VISUAL_SAVE_FIELDS) delete filtered.系统[field];
   }
   if (filtered?.历史 && typeof filtered.历史 === 'object') delete filtered.历史.叙事;
   delete filtered.叙事历史;

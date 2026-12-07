@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { buildStoryImageReferences, inferStoryNpcNames, normalizeNpcVisuals } from '../src/services/npcVisualReferences.ts';
+import {
+  buildStoryImageReferences, inferStoryNpcNames, normalizeNpcVisuals, normalizePlayerVisuals, normalizeWardrobe, resolveStoryOutfits,
+} from '../src/services/npcVisualReferences.ts';
 import {
   takeImagePlaceholders,
   harvestStoryImages,
@@ -13,6 +15,7 @@ import {
   gptModelsUrl,
   buildNaiBody,
   buildGptImageBody,
+  buildImagePromptRules,
   snapNaiSize,
   normalizeImageSize,
 } from '../src/services/imagePlaceholders.ts';
@@ -69,6 +72,38 @@ assert.match(references[0].description, /陆沉舟/);
 assert.match(references[1].description, /苏月/);
 assert.match(references[2].description, /Previous story scene/);
 assert.deepEqual(buildStoryImageReferences({ narrativeIndex: 2 }, npcs, images, [gallery[0], gallery[2]]), []);
+
+const outfitImage = img('Uk9CRQ==');
+const wardrobe = normalizeWardrobe([
+  { id: 'blue', name: '玄云袍', dataUrl: outfitImage },
+  { id: 'dup', name: ' 玄云袍 ', dataUrl: img('T1RIRVI=') },
+  { id: 'cape', name: '云袍', dataUrl: img('Q0FQRQ==') },
+  { id: 'bad', name: '空白', dataUrl: 'https://example.com/no.png' },
+]);
+assert.deepEqual(wardrobe.map(({ id }) => id), ['blue', 'cape']);
+const groom = normalizePlayerVisuals({ avatar: img('UExBWUVS'), appearance: '  青发浅瞳  ' });
+assert.deepEqual(groom, { avatar: img('UExBWUVS'), appearance: '青发浅瞳' });
+const artwork = parseStoryImagesFromObject({
+  story_image: { prompt: 'hero wears 玄云袍', include_player: true, outfits: [{ name: '玄云袍', wearer: '主角' }] },
+})[0];
+assert.equal(artwork.includePlayer, true);
+assert.deepEqual(takeImagePlaceholders("[[image prompt='the robe' player='false' outfits='玄云袍@苏月']]").images[0],
+  { prompt: 'the robe', size: '1024x1024', includePlayer: false, outfits: [{ name: '玄云袍', wearer: '苏月' }] });
+assert.deepEqual(resolveStoryOutfits(artwork.outfits, artwork.prompt, wardrobe), [{ id: 'blue', name: '玄云袍', wearer: '主角' }]);
+assert.deepEqual(resolveStoryOutfits([], artwork.prompt, wardrobe), []);
+assert.deepEqual(resolveStoryOutfits(undefined, artwork.prompt, wardrobe), [{ id: 'blue', name: '玄云袍' }]);
+assert.match(buildImagePromptRules(wardrobe.map(({ name }) => name)), /\["玄云袍","云袍"\]/);
+assert(!buildImagePromptRules(wardrobe.map(({ name }) => name)).includes(outfitImage));
+
+const renamedWardrobe = [{ ...wardrobe[0], name: '青山袍' }];
+const player = { name: '云澈', visuals: groom };
+const fullScene = buildStoryImageReferences({
+  narrativeIndex: 2, npcNames: ['陆沉舟'], includePlayer: true,
+  outfits: resolveStoryOutfits(artwork.outfits, artwork.prompt, wardrobe),
+}, npcs, images, gallery, player, renamedWardrobe);
+assert.deepEqual(fullScene.map(({ dataUrl }) => dataUrl), [groom.avatar, images.Lu.fullBody, outfitImage, gallery[1].dataUrl]);
+assert.match(fullScene[2].description, /玄云袍.*云澈/);
+assert.equal(buildStoryImageReferences({ narrativeIndex: 2, includePlayer: false }, npcs, images, [], player, wardrobe).length, 0);
 
 const ensured = ensureStoryImages([], '雾气散去，青衣女子立于断桥之上，手中长剑映出冷光，远处山门隐约可见，松涛阵阵，鹤影掠过云端。');
 if (!ensured.length) throw new Error('fallback missing');

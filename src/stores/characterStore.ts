@@ -944,10 +944,11 @@ export const useCharacterStore = defineStore('characterV3', () => {
                   (cloudSaveData as any).系统.历史 = { ...((cloudSaveData as any).系统.历史 || {}), 叙事: localNarrative };
                 }
                 const localImages = (localSaveData as any)?.系统;
-                if (localImages?.人物形象 || localImages?.图廊) {
+                if (localImages) {
                   const cloudSystem = ((cloudSaveData as any).系统 ??= {});
-                  cloudSystem.人物形象 ??= localImages.人物形象;
-                  cloudSystem.图廊 ??= localImages.图廊;
+                  for (const field of ['图廊', '人物形象', '主角形象', '衣物间'] as const) {
+                    if (localImages[field] !== undefined) cloudSystem[field] ??= localImages[field];
+                  }
                 }
 
                 await storage.saveSaveData(charId, onlineSlotKey, targetSlot.存档数据);
@@ -1292,9 +1293,12 @@ export const useCharacterStore = defineStore('characterV3', () => {
       // ⚠️ 保留本地的叙事历史，避免被酒馆的旧数据覆盖
       // 叙事历史包含了状态变更日志，不应该被同步覆盖
       const localNarrativeHistory = (slot.存档数据 as any)?.系统?.历史?.叙事;
-      const localNpcVisuals = (slot.存档数据 as any)?.系统?.人物形象;
-      if (localNpcVisuals) {
-        ((saveData as any).系统 ??= {}).人物形象 = localNpcVisuals;
+      const localImageState = (slot.存档数据 as any)?.系统;
+      if (localImageState) {
+        const system = ((saveData as any).系统 ??= {});
+        for (const field of ['人物形象', '主角形象', '衣物间'] as const) {
+          if (localImageState[field] !== undefined) system[field] = localImageState[field];
+        }
       }
       if (localNarrativeHistory && Array.isArray(localNarrativeHistory) && localNarrativeHistory.length > 0) {
         (saveData as any).系统 = (saveData as any).系统 || {};

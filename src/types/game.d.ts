@@ -1137,6 +1137,8 @@ export interface CharacterBaseInfo extends AIMetadata {
   后天六司: InnateAttributes; // 后天获得的六司加成（装备、大道等），开局默认全为0
   创建时间?: string; // 添加创建时间字段
   描述?: string; // 添加描述字段
+  外貌描述?: string;
+  外貌?: string;
 }
 
 

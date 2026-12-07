@@ -140,6 +140,8 @@ export interface SaveDataV3 {
     历史?: { 叙事?: GameMessage[] };
     图廊?: import('@/services/imagePlaceholders').StoryImageRecord[];
     人物形象?: import('@/services/npcVisualReferences').NpcVisualLibrary;
+    主角形象?: import('@/services/npcVisualReferences').PlayerVisuals;
+    衣物间?: import('@/services/npcVisualReferences').WardrobeItem[];
     扩展?: Record<string, unknown>;
     联机: OnlineStateV3;
   };

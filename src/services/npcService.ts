@@ -14,6 +14,7 @@ import { downloadText, localDateStamp, nameOf, descOf } from '@/utils/gameDispla
 import { formatRealmWithStage } from '@/utils/realmUtils';
 import { getTavernHelper } from '@/utils/tavern';
 import { toast } from '@/utils/toast';
+import { VISUAL_SAVE_FIELDS } from '@/services/npcVisualReferences';
 
 export type NpcMemory = NpcProfile['记忆'][number];
 
@@ -99,8 +100,7 @@ export async function summarizeMemories(name: string, count: number): Promise<nu
   const save = cloneDeep(gs.toSaveData() || {}) as any;
   if (save.系统?.历史) delete save.系统.历史.叙事;
   if (save.系统) {
-    delete save.系统.图廊;
-    delete save.系统.人物形象;
+    for (const field of VISUAL_SAVE_FIELDS) delete save.系统[field];
   }
   if (save.社交?.记忆) {
     delete save.社交.记忆.短期记忆;

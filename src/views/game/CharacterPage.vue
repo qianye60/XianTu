@@ -3,7 +3,10 @@
     <!-- 左：名牒竖卷 -->
     <aside class="scroll-card" aria-label="名牒">
       <header class="id">
-        <span class="gm-disc lg id-disc">{{ sheet.name.value.charAt(0) }}</span>
+        <span class="gm-disc lg id-disc">
+          <img v-if="game.playerVisuals.avatar" :src="game.playerVisuals.avatar" alt="" />
+          <template v-else>{{ sheet.name.value.charAt(0) }}</template>
+        </span>
         <h2 class="id-name">{{ sheet.name.value }}</h2>
         <p class="id-sub">{{ sheet.identityLine.value }}</p>
         <button type="button" class="id-origin" :disabled="!sheet.origin.value.desc" @click="showOrigin">
@@ -55,6 +58,15 @@
     <!-- 右：正文 -->
     <div class="body-scroll">
       <div class="body-col">
+        <details class="sec player-visuals">
+          <summary class="gm-sec-head">
+            <span class="gm-sec-seal">像</span>
+            <h3>主角形象</h3>
+            <ChevronRight :size="16" class="visual-caret" />
+          </summary>
+          <CharacterVisualPanel :name="sheet.name.value" />
+        </details>
+
         <!-- 六司 -->
         <section class="sec">
           <header class="gm-sec-head">
@@ -167,6 +179,7 @@ import { ChevronRight, MapPin, RefreshCw } from 'lucide-vue-next';
 import reputationIcon from '@/assets/status-icons/reputation.png';
 import { useCharacterSheet } from '@/composables/useCharacterSheet';
 import { useCharacterStore } from '@/stores/characterStore';
+import { useGameStateStore } from '@/stores/gameStateStore';
 import { useUIStore } from '@/stores/uiStore';
 import { REPUTATION_COLOR, formatEffectTime, isBuffEffect } from '@/utils/gameDisplay';
 import { qualityTone } from '@/utils/qualityTone';
@@ -179,11 +192,13 @@ import SealBadge from '@/components/game/SealBadge.vue';
 import RadarChart from '@/components/game/RadarChart.vue';
 import ProgressRing from '@/components/game/ProgressRing.vue';
 import BodyProfile from '@/components/game/BodyProfile.vue';
+import CharacterVisualPanel from '@/components/game/CharacterVisualPanel.vue';
 
 defineOptions({ name: 'CharacterPage' });
 
 const sheet = useCharacterSheet();
 const characterStore = useCharacterStore();
+const game = useGameStateStore();
 const uiStore = useUIStore();
 
 const radarItems = computed(() => sheet.sixSi.value.map((r) => ({ label: r.key, value: r.final })));
@@ -231,6 +246,33 @@ const showEffect = (effect: any) => {
 </script>
 
 <style scoped>
+.id-disc {
+  overflow: hidden;
+}
+
+.id-disc img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.player-visuals summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.player-visuals summary::-webkit-details-marker {
+  display: none;
+}
+
+.visual-caret {
+  margin-left: auto;
+}
+
+.player-visuals[open] .visual-caret {
+  transform: rotate(90deg);
+}
+
 .char-page {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
