@@ -138,6 +138,8 @@ export interface SaveDataV3 {
     缓存?: Record<string, unknown>;
     行动队列?: ActionQueue;
     历史?: { 叙事?: GameMessage[] };
+    图廊?: import('@/services/imagePlaceholders').StoryImageRecord[];
+    人物形象?: import('@/services/npcVisualReferences').NpcVisualLibrary;
     扩展?: Record<string, unknown>;
     联机: OnlineStateV3;
   };

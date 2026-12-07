@@ -242,7 +242,7 @@
           <div class="gm-form-row">
             <div class="gm-form-info">
               <span class="gm-form-name">生图渠道</span>
-              <span class="gm-form-desc">单独的图片渠道，不能沿用对话模型。开启后每回合会尽量出图：模型可写 story_image 字段或 [[image prompt='...']] 标记；没写时也会按正文自动补一张。生成结果出现在本回合正文下方，并收入图廊。</span>
+              <span class="gm-form-desc">开启后剧情插图会收录到图廊。支持图片编辑的 GPT 渠道会参考出镜人物的形象和上一回合的插图。NAI 中转按文字描述出图。</span>
             </div>
             <div class="inline">
               <label class="gm-switch" title="启用剧情生图">

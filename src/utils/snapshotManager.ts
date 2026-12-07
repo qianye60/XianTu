@@ -103,7 +103,7 @@ export function deleteSnapshotsFrom(charId: string, slot: string, fromIndex: num
 
 export function restoreSnapshot(currentData: SaveData, snapshot: Snapshot): SaveData {
   const current = currentData as {
-    系统?: { 历史?: Record<string, unknown> };
+    系统?: { 历史?: Record<string, unknown>; 图廊?: import('@/services/imagePlaceholders').StoryImageRecord[] };
   };
   const narrative = JSON.parse(JSON.stringify(snapshot.叙事历史 || []));
   return {
@@ -111,6 +111,7 @@ export function restoreSnapshot(currentData: SaveData, snapshot: Snapshot): Save
     ...snapshot.data,
     系统: {
       ...(current.系统 || {}),
+      图廊: current.系统?.图廊?.filter((image) => image.narrativeIndex < narrative.length),
       历史: {
         ...(current.系统?.历史 || {}),
         叙事: narrative,

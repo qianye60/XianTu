@@ -7,11 +7,11 @@ import { useCharacterStore } from '@/stores/characterStore';
 import { useGameStateStore } from '@/stores/gameStateStore';
 import { isImageProvider } from '@/data/apiProviders';
 import { generateStoryImage } from '@/services/imageGenerationService';
+import { buildStoryImageReferences } from '@/services/npcVisualReferences';
 import type { ParsedImage, StoryImageRecord } from '@/services/imagePlaceholders';
 
 export type { StoryImageRecord };
 
-const inflight = new Set<string>();
 let running = false;
 
 export function listEnabledImageApis(): APIConfig[] {
@@ -20,8 +20,11 @@ export function listEnabledImageApis(): APIConfig[] {
 }
 
 export function resolveImageApi(): APIConfig | null {
+  return useAPIManagementStore().isFunctionEnabled('image') ? resolveConfiguredImageApi() : null;
+}
+
+export function resolveConfiguredImageApi(): APIConfig | null {
   const store = useAPIManagementStore();
-  if (!store.isFunctionEnabled('image')) return null;
   const imageApis = listEnabledImageApis();
   if (!imageApis.length) return null;
   const assignment = store.apiAssignments.find((item) => item.type === 'image');
@@ -60,10 +63,11 @@ export function enableStoryImage(preferredApiId?: string): { ok: boolean; messag
 
 export function createStoryImageRecords(images: ParsedImage[], narrativeIndex: number): StoryImageRecord[] {
   const now = new Date().toISOString();
-  return images.map((image, index) => ({
-    id: `img_${Date.now()}_${narrativeIndex}_${index}`,
+  return images.map((image) => ({
+    id: `img_${crypto.randomUUID()}`,
     prompt: image.prompt,
     size: image.size,
+    npcNames: image.npcNames,
     status: 'pending',
     dataUrl: '',
     error: '',
@@ -73,26 +77,13 @@ export function createStoryImageRecords(images: ParsedImage[], narrativeIndex: n
   }));
 }
 
-export function appendStoryImages(saveData: { 系统?: { 图廊?: StoryImageRecord[] } }, images: ParsedImage[], narrativeIndex: number) {
-  if (!images.length) return;
-  if (!saveData.系统) saveData.系统 = {};
-  if (!Array.isArray(saveData.系统.图廊)) saveData.系统.图廊 = [];
-  const records = createStoryImageRecords(images, narrativeIndex);
-  saveData.系统.图廊.push(...records);
-  try {
-    const game = useGameStateStore();
-    game.imageGallery = [...(game.imageGallery || []), ...records];
-  } catch {
-    // Pinia 尚未就绪时只写存档即可
-  }
-}
-
-function patchRecord(id: string, patch: Partial<StoryImageRecord>) {
+function patchRecord(item: StoryImageRecord, patch: Partial<StoryImageRecord>): boolean {
   const game = useGameStateStore();
-  const current = game.imageGallery.find((item) => item.id === id);
-  if (!current) return;
+  const current = game.imageGallery.find((record) => record.id === item.id && record.idempotencyKey === item.idempotencyKey);
+  if (!current) return false;
   Object.assign(current, patch);
   game.imageGallery = [...game.imageGallery];
+  return true;
 }
 
 async function persist() {
@@ -108,39 +99,38 @@ export async function runPendingStoryImages() {
   running = true;
   try {
     const game = useGameStateStore();
-    const api = resolveImageApi();
-    const queue = game.imageGallery.filter((item) => item.status === 'pending' || item.status === 'loading');
-    if (!queue.length) return;
-    if (!api) {
-      for (const item of queue) {
-        if (item.status === 'done') continue;
-        patchRecord(item.id, { status: 'failed', error: '生图未开启，或还没有选择生图渠道' });
-      }
-      await persist();
-      return;
-    }
-    const { toast } = await import('@/utils/toast');
-    if (queue.some((item) => item.status === 'pending')) {
-      toast.info(`正在用 ${api.name} 生成剧情插图…`);
-    }
-    for (const item of queue) {
-      if (inflight.has(item.id)) continue;
-      inflight.add(item.id);
-      patchRecord(item.id, { status: 'loading', error: '' });
-      try {
-        const image = await generateStoryImage(api, item.prompt, item.size, item.idempotencyKey);
-        patchRecord(item.id, { status: 'done', dataUrl: image.dataUrl, seed: image.seed, error: '' });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : '图片生成失败';
-        patchRecord(item.id, {
-          status: 'failed',
-          error: message,
-        });
-        toast.error(`剧情插图失败：${message}`);
-      } finally {
-        inflight.delete(item.id);
+    while (true) {
+      const item = game.imageGallery.find((record) => record.status === 'pending' || record.status === 'loading');
+      if (!item) return;
+      const api = resolveImageApi();
+      if (!api) {
+        for (const record of game.imageGallery) {
+          if (record.status === 'pending' || record.status === 'loading') {
+            patchRecord(record, { status: 'failed', error: '生图未开启，或还没有选择生图渠道' });
+          }
+        }
         await persist();
+        continue;
       }
+      const active = useCharacterStore().rootState.当前激活存档;
+      const sameSave = () => {
+        const current = useCharacterStore().rootState.当前激活存档;
+        return active?.角色ID === current?.角色ID && active?.存档槽位 === current?.存档槽位;
+      };
+      const { toast } = await import('@/utils/toast');
+      if (!sameSave() || !patchRecord(item, { status: 'loading', error: '' })) continue;
+      toast.info(`正在用 ${api.name} 生成剧情插图…`);
+      let patch: Partial<StoryImageRecord>;
+      try {
+        const references = buildStoryImageReferences(item, game.relationships, game.npcVisuals, game.imageGallery);
+        const image = await generateStoryImage(api, item.prompt, item.size, item.idempotencyKey, references);
+        patch = { status: 'done', dataUrl: image.dataUrl, seed: image.seed, error: '' };
+      } catch (error) {
+        patch = { status: 'failed', error: error instanceof Error ? error.message : '图片生成失败' };
+      }
+      if (!sameSave() || !patchRecord(item, patch)) continue;
+      if (patch.error) toast.error(`剧情插图失败：${patch.error}`);
+      await persist();
     }
   } finally {
     running = false;

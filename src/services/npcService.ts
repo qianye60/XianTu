@@ -98,6 +98,10 @@ export async function summarizeMemories(name: string, count: number): Promise<nu
   // 与正式对话一致：去掉叙事历史、短期 / 隐式中期记忆，缩小上下文
   const save = cloneDeep(gs.toSaveData() || {}) as any;
   if (save.系统?.历史) delete save.系统.历史.叙事;
+  if (save.系统) {
+    delete save.系统.图廊;
+    delete save.系统.人物形象;
+  }
   if (save.社交?.记忆) {
     delete save.社交.记忆.短期记忆;
     delete save.社交.记忆.隐式中期记忆;

@@ -25,8 +25,9 @@ import { isSaveDataV3, migrateSaveDataToLatest } from './saveMigration';
 import { parseJsonSmart } from '@/utils/jsonExtract';
 import type { APIUsageType } from '@/stores/apiManagementStore';
 import { buildJudgementRound, formatJudgementBlock } from '@/utils/judgement';
-import { ensureStoryImages, harvestStoryImages, parseStoryImagesFromObject } from '@/services/imagePlaceholders';
-import { appendStoryImages, resolveImageApi, runPendingStoryImages } from '@/services/storyImageRunner';
+import { ensureStoryImages, harvestStoryImages, IMAGE_PROMPT_RULES, parseStoryImagesFromObject, type ParsedImage } from '@/services/imagePlaceholders';
+import { createStoryImageRecords, resolveImageApi, runPendingStoryImages } from '@/services/storyImageRunner';
+import { inferStoryNpcNames } from '@/services/npcVisualReferences';
 import type { GenerateOptions } from '@/services/aiService';
 import { calculateFinalAttributes } from '@/utils/attributeCalculation';
 import type { InnateAttributes } from '@/types/game';
@@ -340,7 +341,7 @@ class AIBidirectionalSystemClass {
     }
   }
 
-  private extractNarrativeText(raw: string): string {
+  private extractNarrative(raw: string): ReturnType<typeof harvestStoryImages> {
     // 🔥 移除思维链标签（兜底保护）
     // 支持多种变体：<thinking>, <antThinking>, <ant-thinking>, <reasoning>, <thought> 等
     const cleaned = String(raw || '')
@@ -352,29 +353,29 @@ class AIBidirectionalSystemClass {
       .replace(/<\/?thought>/gi, '')
       .trim();
 
-    if (!cleaned) return '';
+    if (!cleaned) return { text: '', images: [] };
 
     // 如果是JSON格式，提取text字段
     if (cleaned.startsWith('{') || cleaned.includes('```')) {
       try {
         const parsed = this.parseAIResponse(cleaned);
-        return parsed?.text?.trim() || '';
+        return harvestStoryImages({ text: parsed.text.trim(), raw: cleaned, obj: parsed });
       } catch {
         // JSON解析失败，尝试提取代码块
         const codeBlockMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
         if (codeBlockMatch?.[1]) {
           try {
             const obj = JSON.parse(codeBlockMatch[1].trim()) as Record<string, unknown>;
-            return String(obj.text || obj.叙事文本 || obj.narrative || '').trim();
+            return harvestStoryImages({ text: String(obj.text || obj.叙事文本 || obj.narrative || ''), raw: cleaned, obj });
           } catch {
             // 代码块内容本身就是文本
-            return codeBlockMatch[1].trim();
+            return harvestStoryImages({ text: codeBlockMatch[1], raw: cleaned });
           }
         }
       }
     }
 
-    return cleaned;
+    return harvestStoryImages({ text: cleaned });
   }
 
   private sanitizeActionOptionsForDisplay(options: unknown): string[] {
@@ -510,13 +511,17 @@ class AIBidirectionalSystemClass {
     // 2. 准备AI上下文
     options?.onProgressUpdate?.('构建提示词并请求AI生成…');
     let gmResponse: GM_Response = emptyGmResponse();
-    const storyImages: Array<{ prompt: string; size: string }> = [];
+    const storyImages: ParsedImage[] = [];
     let response = '';
     try {
       const v3 = isSaveDataV3(saveData) ? (saveData as any) : migrateSaveDataToLatest(saveData).migrated;
 
       // 发送给 AI 的状态：严格使用 V3 五域结构（命令 key 也必须按此结构输出）
       const stateForAI = cloneDeep(v3);
+      if (stateForAI.系统) {
+        delete stateForAI.系统.图廊;
+        delete stateForAI.系统.人物形象;
+      }
       if (stateForAI.社交?.记忆) {
         // 移除短期和隐式中期记忆，以优化AI上下文（短期记忆单独发送）
         delete stateForAI.社交.记忆.短期记忆;
@@ -716,9 +721,7 @@ ${stateJsonString}
               getPrompt('playerPersonality'),
             ]);
             const stepRules = stepRulesRaw.trim();
-            const { IMAGE_PROMPT_RULES } = await import('@/services/imagePlaceholders');
-            const { resolveImageApi } = await import('@/services/storyImageRunner');
-            const imageRules = resolveImageApi() ? `\n\n${IMAGE_PROMPT_RULES}` : '';
+            const imageRules = resolveImageApi() ? `\n\n${IMAGE_PROMPT_RULES}\n本步骤只输出正文，插图请使用正文标记。` : '';
             const styleBlock = [styleNarrativePrompt, playerPersonalityPrompt].map((s) => s.trim()).filter(Boolean).join('\n\n');
             // 🔥 添加精简版存档数据，用于叙事判定（知道玩家装备、状态、NPC关系等）
             const narrativeStateJson = stateJsonString;
@@ -811,9 +814,7 @@ ${stateJsonString}
               injects: injectsStep1,
               onStreamChunk: options?.onStreamChunk,
             });
-            const step1RawText = String(step1Raw);
-            step1Text = this.extractNarrativeText(step1RawText);
-            const peeledStep1 = harvestStoryImages({ text: step1Text, raw: step1RawText });
+            const peeledStep1 = this.extractNarrative(String(step1Raw));
             step1Text = peeledStep1.text;
             if (step1Text.trim().length > 0 || peeledStep1.images.length) {
               if (peeledStep1.images.length) storyImages.push(...peeledStep1.images);
@@ -1007,9 +1008,7 @@ ${step1Text}
             // 第1步：只输出正文，不需要JSON格式和指令相关的提示词
             const stepRules = (await getPrompt('splitInitStep1')).trim();
             const worldStandardsPrompt = await getPrompt('worldStandards');
-            const { IMAGE_PROMPT_RULES } = await import('@/services/imagePlaceholders');
-            const { resolveImageApi } = await import('@/services/storyImageRunner');
-            const imageRules = resolveImageApi() ? `\n\n${IMAGE_PROMPT_RULES}` : '';
+            const imageRules = resolveImageApi() ? `\n\n${IMAGE_PROMPT_RULES}\n本步骤只输出正文，插图请使用正文标记。` : '';
             return `
 ${stepRules}${imageRules}
 
@@ -1067,10 +1066,7 @@ ${userPrompt}
           onStreamChunk: options?.onStreamChunk,
         });
         openingRawResponse = String(step1Raw);
-        const peeledOpeningStep = harvestStoryImages({
-          text: this.extractNarrativeText(openingRawResponse),
-          raw: openingRawResponse,
-        });
+        const peeledOpeningStep = this.extractNarrative(openingRawResponse);
         const step1Text = peeledOpeningStep.text || (peeledOpeningStep.images.length ? '画面在这一刻定格。' : '');
         if (useStreaming) options?.onStreamComplete?.();
 
@@ -1200,6 +1196,8 @@ ${step1Text}
     }
   ): Promise<{ saveData: SaveData; stateChanges: StateChangeLog }> {
     const abortRequested = () => shouldAbort?.() ?? false;
+    const characterStore = useCharacterStore();
+    const activeSave = characterStore.rootState.当前激活存档;
     if (abortRequested()) {
       console.log('[AI System] Abort detected, skip command processing');
       return { saveData: currentSaveData, stateChanges: { changes: [], timestamp: new Date().toISOString() } };
@@ -1233,7 +1231,32 @@ ${step1Text}
       text: sanitizeAITextForDisplay(response.text || '').trim(),
     });
     let textContent = peeledNarrative.text;
-    const storyImages = (response.storyImages && response.storyImages.length) ? response.storyImages : peeledNarrative.images;
+    const storyImages = resolveImageApi() ? (response.storyImages?.length ? response.storyImages : peeledNarrative.images) : [];
+    let imageNarrativeIndex: number | undefined;
+    const commitTurn = () => {
+      if (abortRequested() || (!isInitialization && activeSave !== characterStore.rootState.当前激活存档)) return;
+      const v3 = saveData as unknown as import('@/types/saveSchemaV3').SaveDataV3;
+      const game = useGameStateStore();
+      const system = v3.系统;
+      // 生图可能在本回合等待模型回复时完成。提交回合时以当前图廊和人物形象为准。
+      if (!isInitialization) {
+        system.图廊 = game.imageGallery.slice();
+        system.人物形象 = game.npcVisuals;
+      }
+      if (imageNarrativeIndex !== undefined) {
+        const images = storyImages.map((image) => ({
+          ...image,
+          npcNames: image.npcNames ?? inferStoryNpcNames(textContent, v3.社交?.关系),
+        }));
+        if (images.length) {
+          (system.图廊 ??= []).push(...createStoryImageRecords(images, imageNarrativeIndex));
+        }
+      }
+      if (!isInitialization) {
+        game.loadFromSaveData(saveData);
+        void runPendingStoryImages();
+      }
+    };
     const midTermContent = sanitizeAITextForDisplay(response.mid_term_memory || '').trim();
 
     if (!textContent && storyImages.length && behavior.appendNarrativeHistory) {
@@ -1257,9 +1280,7 @@ ${step1Text}
           oldValue: undefined,
           newValue: cloneDeep(newNarrative)
         });
-        if (storyImages.length) {
-          appendStoryImages(saveData as any, storyImages, (saveData as any).系统.历史.叙事.length - 1);
-        }
+        imageNarrativeIndex = (saveData as any).系统.历史.叙事.length - 1;
       }
 
       if (behavior.appendShortTermMemoryFromText) {
@@ -1342,6 +1363,7 @@ ${step1Text}
 
 
     if (!response.tavern_commands?.length) {
+      if (imageNarrativeIndex !== undefined) commitTurn();
       return { saveData, stateChanges: { changes, timestamp: new Date().toISOString() } };
     }
 
@@ -1360,7 +1382,7 @@ ${step1Text}
     if (protectionMode === 'skeleton') {
       const allowedRoots = ['元数据', '角色', '社交', '世界', '系统'] as const;
       const isV3Path = (p: string) => allowedRoots.some((root) => p === root || p.startsWith(`${root}.`));
-      const forbiddenPrefixes = ['社交.记忆', '系统.历史.叙事'];
+      const forbiddenPrefixes = ['社交.记忆', '系统.历史.叙事', '系统.人物形象', '系统.图廊'];
       const validActions = new Set(['set', 'add', 'push', 'delete', 'pull']);
 
       preprocessedCommands.forEach((cmd, index) => {
@@ -1609,11 +1631,7 @@ ${step1Text}
       console.warn('[AI双向系统] 自动初始化宗门系统失败（非致命）:', e);
     }
 
-    if (!isInitialization) {
-      const gameStateStore = useGameStateStore();
-      gameStateStore.loadFromSaveData(saveData);
-      void runPendingStoryImages();
-    }
+    commitTurn();
 
     return { saveData, stateChanges: stateChangesLog };
   }
@@ -2611,6 +2629,10 @@ ${saveDataJson}`, role: 'system', depth: 4, position: 'in_chat' },
     // 🔥 修复：移除叙事历史（正确路径是 系统.历史.叙事）
     if ((simplified as any).系统?.历史?.叙事) {
       delete (simplified as any).系统.历史.叙事;
+    }
+    if ((simplified as any).系统) {
+      delete (simplified as any).系统.图廊;
+      delete (simplified as any).系统.人物形象;
     }
 
     // 🔥 修复：移除短期和隐式中期记忆（正确路径是 社交.记忆）

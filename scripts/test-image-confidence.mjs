@@ -33,6 +33,6 @@ assert(e[0]?.prompt === 'keep', 'keep existing');
 
 // 6) 规则已改掉双引号推荐
 assert(IMAGE_PROMPT_RULES.includes('story_image'), 'rules mention story_image');
-assert(IMAGE_PROMPT_RULES.includes("prompt='画面描述'"), 'rules prefer single quotes');
+assert(/\[\[image prompt='[^']+' size='[^']+' npcs='[^']+'\]\]/.test(IMAGE_PROMPT_RULES), 'rules give a single-quoted image marker with NPC names');
 
 console.log('PASS image confidence checks');

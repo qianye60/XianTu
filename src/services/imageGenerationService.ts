@@ -8,6 +8,7 @@ import {
   buildGptImageBody,
   buildNaiBody,
   enrichStoryImagePrompt,
+  gptImageEditsUrl,
   gptImagesUrl,
   gptModelsUrl,
   imageErrorMessage,
@@ -19,6 +20,15 @@ import {
 export interface GeneratedImage {
   dataUrl: string;
   seed?: number;
+}
+
+export interface ImageReference {
+  dataUrl: string;
+  description: string;
+}
+
+export function supportsImageReferences(api: Pick<APIConfig, 'provider' | 'model'>): boolean {
+  return api.provider === 'gpt-image' && !/^dall-e/i.test((api.model || '').trim());
 }
 
 const NAI_TIMEOUT = 180_000;
@@ -103,7 +113,7 @@ async function postNai(url: string, body: unknown, headers: Record<string, strin
 
 export async function generateNaiImage(api: APIConfig, prompt: string, size: string, idempotencyKey: string): Promise<GeneratedImage> {
   const body = buildNaiBody({
-    prompt: enrichStoryImagePrompt(prompt),
+    prompt,
     model: api.model,
     size,
     steps: api.imageSteps,
@@ -131,9 +141,28 @@ export async function generateNaiImage(api: APIConfig, prompt: string, size: str
   throw new Error('生图接口没有返回图片');
 }
 
-export async function generateGptImage(api: APIConfig, prompt: string, size: string): Promise<GeneratedImage> {
-  const body = buildGptImageBody({ prompt: enrichStoryImagePrompt(prompt), model: api.model, size });
-  const response = await postOnce(gptImagesUrl(api.url), body, bearer(api.apiKey), GPT_TIMEOUT);
+async function generateGptImage(api: APIConfig, prompt: string, size: string, references: ImageReference[]): Promise<GeneratedImage> {
+  const referencePrompt = references.map((reference, index) => `Reference image ${index + 1}: ${reference.description}`).join('\n');
+  const body = buildGptImageBody({ prompt: [referencePrompt, prompt].filter(Boolean).join('\n\n'), model: api.model, size });
+  let response;
+  if (references.length) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(body)) form.append(key, String(value));
+    for (const [index, { dataUrl }] of references.entries()) {
+      const image = /^data:image\/(png|jpeg|webp);base64,([\s\S]+)$/i.exec(dataUrl);
+      if (!image) throw new Error('参考图格式无效');
+      const format = image[1].toLowerCase();
+      const bytes = Uint8Array.from(atob(image[2]), (character) => character.charCodeAt(0));
+      form.append('image[]', new Blob([bytes], { type: `image/${format}` }), `reference-${index + 1}.${format === 'jpeg' ? 'jpg' : format}`);
+    }
+    response = await axios.post(gptImageEditsUrl(api.url), form, {
+      headers: { ...bearer(api.apiKey), Accept: 'application/json' },
+      timeout: GPT_TIMEOUT,
+      validateStatus: () => true,
+    });
+  } else {
+    response = await postOnce(gptImagesUrl(api.url), body, bearer(api.apiKey), GPT_TIMEOUT);
+  }
   if (response.status < 200 || response.status >= 300) {
     throw new Error(imageErrorMessage(response.data, response.status));
   }
@@ -143,8 +172,14 @@ export async function generateGptImage(api: APIConfig, prompt: string, size: str
   throw new Error('生图接口没有返回图片');
 }
 
-export async function generateStoryImage(api: APIConfig, prompt: string, size: string, idempotencyKey: string): Promise<GeneratedImage> {
+export async function generateImage(
+  api: APIConfig, prompt: string, size: string, idempotencyKey: string, references: ImageReference[] = [],
+): Promise<GeneratedImage> {
   if (api.provider === 'nai') return generateNaiImage(api, prompt, size, idempotencyKey);
-  if (api.provider === 'gpt-image') return generateGptImage(api, prompt, size);
+  if (api.provider === 'gpt-image') return generateGptImage(api, prompt, size, supportsImageReferences(api) ? references : []);
   throw new Error('当前渠道不是生图类型');
+}
+
+export function generateStoryImage(api: APIConfig, prompt: string, size: string, idempotencyKey: string, references: ImageReference[] = []) {
+  return generateImage(api, enrichStoryImagePrompt(prompt), size, idempotencyKey, references);
 }

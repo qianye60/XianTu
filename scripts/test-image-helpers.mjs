@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { buildStoryImageReferences, inferStoryNpcNames, normalizeNpcVisuals } from '../src/services/npcVisualReferences.ts';
 import {
   takeImagePlaceholders,
   harvestStoryImages,
@@ -7,6 +9,7 @@ import {
   naiGenerateUrl,
   naiModelsUrl,
   gptImagesUrl,
+  gptImageEditsUrl,
   gptModelsUrl,
   buildNaiBody,
   buildGptImageBody,
@@ -34,9 +37,38 @@ if (recovered.images[0]?.prompt !== 'a Daoist at the gate') {
 }
 
 const fromObj = parseStoryImagesFromObject({
-  story_image: { prompt: 'crimson lotus', size: '832x1216' },
+  story_image: { prompt: 'crimson lotus', size: '832x1216', npc_names: ['陆沉舟', '陆沉舟', '苏月'] },
 });
 if (fromObj[0]?.prompt !== 'crimson lotus') throw new Error('story_image field');
+assert.deepEqual(fromObj[0].npcNames, ['陆沉舟', '苏月']);
+assert.deepEqual(takeImagePlaceholders("[[image prompt='A portrait' npcs='陆沉舟，苏月']]").images[0].npcNames, ['陆沉舟', '苏月']);
+assert.deepEqual(takeImagePlaceholders("[[image prompt='An empty forest' npcs='']]").images[0].npcNames, []);
+assert.deepEqual(harvestStoryImages({
+  obj: { story_image: { prompt: 'bamboo forest' } },
+  text: "[[image prompt='bamboo forest' npcs='苏月']]",
+}).images[0].npcNames, ['苏月']);
+
+const npcs = { Lu: { 名字: '陆沉舟' }, LuShort: { 名字: '陆沉' }, Su: { 名字: '苏月' } };
+assert.deepEqual(inferStoryNpcNames('陆沉舟收剑，苏月推门而入。', npcs), ['陆沉舟', '苏月']);
+const img = (data) => `data:image/png;base64,${data}`;
+const images = normalizeNpcVisuals({
+  Lu: { fullBody: img('RlVMTA=='), avatar: img('RkFDRQ==') },
+  Su: { fullBody: 'https://example.com/untrusted.png', avatar: img('U1U=') },
+  orphan: { avatar: img('REVM') },
+}, npcs);
+assert.equal(images.orphan, undefined);
+assert.equal(images.Su.fullBody, undefined);
+const gallery = [
+  { narrativeIndex: 0, status: 'done', dataUrl: img('T0xE') },
+  { narrativeIndex: 1, status: 'done', dataUrl: img('TEFTVA==') },
+  { narrativeIndex: 2, status: 'done', dataUrl: img('TkVX') },
+];
+const references = buildStoryImageReferences({ narrativeIndex: 2, npcNames: ['陆沉舟', 'Su'] }, npcs, images, gallery);
+assert.deepEqual(references.map((item) => item.dataUrl), [images.Lu.fullBody, images.Su.avatar, gallery[1].dataUrl]);
+assert.match(references[0].description, /陆沉舟/);
+assert.match(references[1].description, /苏月/);
+assert.match(references[2].description, /Previous story scene/);
+assert.deepEqual(buildStoryImageReferences({ narrativeIndex: 2 }, npcs, images, [gallery[0], gallery[2]]), []);
 
 const ensured = ensureStoryImages([], '雾气散去，青衣女子立于断桥之上，手中长剑映出冷光，远处山门隐约可见，松涛阵阵，鹤影掠过云端。');
 if (!ensured.length) throw new Error('fallback missing');
@@ -60,6 +92,8 @@ if (gptImagesUrl('https://api.openai.com') !== 'https://api.openai.com/v1/images
 if (gptModelsUrl('https://api.openai.com/v1') !== 'https://api.openai.com/v1/models') {
   throw new Error('gpt models url');
 }
+assert.equal(gptImageEditsUrl('https://api.openai.com/v1/images/generations'), 'https://api.openai.com/v1/images/edits');
+assert.equal(gptImageEditsUrl('https://api.openai.com/v1/images/edits'), 'https://api.openai.com/v1/images/edits');
 
 const nai = buildNaiBody({
   prompt: 'a',

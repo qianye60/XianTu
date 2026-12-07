@@ -943,6 +943,12 @@ export const useCharacterStore = defineStore('characterV3', () => {
                   (cloudSaveData as any).系统 = (cloudSaveData as any).系统 || {};
                   (cloudSaveData as any).系统.历史 = { ...((cloudSaveData as any).系统.历史 || {}), 叙事: localNarrative };
                 }
+                const localImages = (localSaveData as any)?.系统;
+                if (localImages?.人物形象 || localImages?.图廊) {
+                  const cloudSystem = ((cloudSaveData as any).系统 ??= {});
+                  cloudSystem.人物形象 ??= localImages.人物形象;
+                  cloudSystem.图廊 ??= localImages.图廊;
+                }
 
                 await storage.saveSaveData(charId, onlineSlotKey, targetSlot.存档数据);
 
@@ -1286,6 +1292,10 @@ export const useCharacterStore = defineStore('characterV3', () => {
       // ⚠️ 保留本地的叙事历史，避免被酒馆的旧数据覆盖
       // 叙事历史包含了状态变更日志，不应该被同步覆盖
       const localNarrativeHistory = (slot.存档数据 as any)?.系统?.历史?.叙事;
+      const localNpcVisuals = (slot.存档数据 as any)?.系统?.人物形象;
+      if (localNpcVisuals) {
+        ((saveData as any).系统 ??= {}).人物形象 = localNpcVisuals;
+      }
       if (localNarrativeHistory && Array.isArray(localNarrativeHistory) && localNarrativeHistory.length > 0) {
         (saveData as any).系统 = (saveData as any).系统 || {};
         (saveData as any).系统.历史 = {
@@ -2521,6 +2531,7 @@ const deleteNpc = async (npcName: string) => {
 
   // 备份NPC数据以便回滚
   const backupNpc = { ...relationships[npcKey] };
+  const backupVisuals = gameStateStore.npcVisuals[npcKey];
 
   try {
     // 1. 直接修改 gameStateStore.relationships（响应式数据）
@@ -2528,6 +2539,7 @@ const deleteNpc = async (npcName: string) => {
     console.log(`[删除NPC-调试] 删除前 relationships 中的NPC列表:`, Object.keys(relationships).map(k => relationships[k]?.名字));
 
     delete relationships[npcKey];
+    delete gameStateStore.npcVisuals[npcKey];
 
     console.log(`[删除NPC-调试] 已从内存中删除NPC: ${npcName}`);
     console.log(`[删除NPC-调试] 删除后 relationships 中的NPC数量:`, Object.keys(relationships).length);
@@ -2559,6 +2571,7 @@ const deleteNpc = async (npcName: string) => {
 
     // 回滚 gameStateStore 中的内存数据
     relationships[npcKey] = backupNpc;
+    if (backupVisuals) gameStateStore.npcVisuals[npcKey] = backupVisuals;
     debug.log('角色商店', `已回滚 gameStateStore 中的NPC删除操作: ${npcName}`);
 
     toast.error(`删除NPC失败: ${error instanceof Error ? error.message : '未知错误'}`);

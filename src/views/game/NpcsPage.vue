@@ -42,7 +42,10 @@
             <li v-for="npc in list" :key="npc.名字">
               <div class="gm-row npc-row" :class="{ active: selected?.名字 === npc.名字 }" :style="{ '--tone': favorInfo(npc.好感度).tone }">
                 <button type="button" class="npc-row-main" @click="select(npc.名字)">
-                  <span class="gm-disc" :style="{ '--tone': favorInfo(npc.好感度).tone }">{{ npc.名字.charAt(0) }}</span>
+                  <span class="gm-disc npc-avatar" :style="{ '--tone': favorInfo(npc.好感度).tone }">
+                    <img v-if="gs.npcVisuals[npc.relationshipKey]?.avatar" :src="gs.npcVisuals[npc.relationshipKey].avatar" alt="" />
+                    <template v-else>{{ npc.名字.charAt(0) }}</template>
+                  </span>
                   <span class="gm-row-main">
                     <span class="gm-row-title">{{ npc.名字 }}</span>
                     <span class="gm-row-sub">{{ formatRealmWithStage(npc.境界) }} · {{ npc.与玩家关系 || '相识' }}</span>
@@ -72,7 +75,10 @@
       <template #detail>
         <div v-if="selected" class="npc-detail">
           <header class="nd-head">
-            <span class="gm-disc lg" :style="{ '--tone': favorInfo(selected.好感度).tone }">{{ selected.名字.charAt(0) }}</span>
+            <span class="gm-disc lg npc-avatar" :style="{ '--tone': favorInfo(selected.好感度).tone }">
+              <img v-if="gs.npcVisuals[selected.relationshipKey]?.avatar" :src="gs.npcVisuals[selected.relationshipKey].avatar" alt="" />
+              <template v-else>{{ selected.名字.charAt(0) }}</template>
+            </span>
             <div class="nd-id">
               <h2 class="gm-detail-name">{{ selected.名字 }}</h2>
               <p class="nd-sub">{{ formatRealmWithStage(selected.境界) }} · {{ selected.与玩家关系 || '相识' }}</p>
@@ -226,6 +232,8 @@
               <p v-else-if="!currencies.length" class="gm-muted">身无长物。</p>
             </template>
 
+            <NpcVisualPanel v-else-if="tab === 'visuals'" :npc-key="selected.relationshipKey" :name="selected.名字" />
+
             <!-- 私密 -->
             <template v-else-if="tab === 'private'">
               <dl class="gm-kv nd-kv">
@@ -249,7 +257,7 @@
           </div>
 
           <footer class="gm-detail-foot nd-foot">
-            <button type="button" class="cc-btn small" title="导出人物数据（JSON）" @click="exportNpc(selected)"><Download :size="14" /><span>导出人物</span></button>
+            <button type="button" class="cc-btn small" title="导出人物数据（JSON）" @click="exportSelectedNpc"><Download :size="14" /><span>导出人物</span></button>
             <button type="button" class="cc-btn small" title="导出记忆（JSON）" @click="exportNpcMemories(selected)"><FileDown :size="14" /><span>导出记忆</span></button>
             <button v-if="inTavern" type="button" class="cc-btn small" title="导出到世界书（不含记忆）" @click="toWorldbook"><BookUp :size="14" /><span>世界书</span></button>
             <button type="button" class="cc-btn small danger" title="删除人物" @click="removeNpc"><Trash2 :size="14" /><span>删除</span></button>
@@ -290,6 +298,7 @@ import VitalRow from '@/components/game/VitalRow.vue';
 import RadarChart from '@/components/game/RadarChart.vue';
 import QualityText from '@/components/game/QualityText.vue';
 import SplendorProfile from '@/components/game/SplendorProfile.vue';
+import NpcVisualPanel from '@/components/game/NpcVisualPanel.vue';
 import { splendorFromNpc } from '@/utils/splendor';
 
 defineOptions({ name: 'NpcsPage' });
@@ -297,10 +306,10 @@ defineOptions({ name: 'NpcsPage' });
 const gs = useGameStateStore();
 const route = useRoute();
 
-const allNpcs = computed<NpcProfile[]>(() =>
+const allNpcs = computed(() =>
   Object.entries(gs.relationships || {})
     .filter(([, v]) => v && typeof v === 'object')
-    .map(([k, v]) => ({ ...v, 名字: v.名字 || k })),
+    .map(([k, v]) => ({ ...v, 名字: v.名字 || k, relationshipKey: k })),
 );
 
 // ─── 筛选 / 排序 ───
@@ -349,6 +358,12 @@ const clearFilters = () => {
 const selectedName = ref('');
 const detailOpen = ref(false);
 const selected = computed(() => allNpcs.value.find((n) => n.名字 === selectedName.value) || null);
+
+function exportSelectedNpc() {
+  if (!selected.value) return;
+  const { relationshipKey: _key, ...npc } = selected.value;
+  exportNpc(npc);
+}
 
 const select = (name: string) => {
   selectedName.value = name;
@@ -408,6 +423,7 @@ const npcSplendor = computed(() => splendorFromNpc(selected.value));
 
 const detailTabs = computed(() => [
   { key: 'overview', label: '概况' },
+  { key: 'visuals', label: '形象' },
   { key: 'splendor', label: '风华', hidden: !inTavern.value },
   { key: 'attrs', label: '属性' },
   { key: 'memory', label: '记忆', count: memories.value.length || null },
@@ -624,6 +640,16 @@ const removeNpc = async () => {
 
 .npc-row:hover {
   background: var(--gm-block-hover);
+}
+
+.npc-avatar {
+  overflow: hidden;
+}
+
+.npc-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .favor-mini {

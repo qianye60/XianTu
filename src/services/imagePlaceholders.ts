@@ -3,12 +3,11 @@
 export interface ParsedImage {
   prompt: string;
   size: string;
+  npcNames?: string[];
 }
 
-export interface StoryImageRecord {
+export interface StoryImageRecord extends ParsedImage {
   id: string;
-  prompt: string;
-  size: string;
   status: 'pending' | 'loading' | 'done' | 'failed';
   dataUrl: string;
   error: string;
@@ -28,10 +27,10 @@ export const IMAGE_PROMPT_RULES = `
 本局已开启生图。有外景、人物对峙、战斗、法术、仪式或关键道具登场的回合，必须额外给出画面（优先 JSON 字段，其次正文标记）：
 
 推荐（不会破坏 JSON）：
-"story_image":{"prompt":"1 young man, half body, sharp fox eyes, black hair tied with a white jade pin, layered white silk robe with silver cloud embroidery, right hand resting on a bronze sword, standing before a mossy stone stele, misty pine forest behind, cool morning light from the left, face large and detailed","size":"832x1216"}
+"story_image":{"prompt":"1 young man, half body, sharp fox eyes, black hair tied with a white jade pin, layered white silk robe with silver cloud embroidery, right hand resting on a bronze sword, standing before a mossy stone stele, misty pine forest behind, cool morning light from the left, face large and detailed","size":"832x1216","npc_names":["陆沉"]}
 
 或在 text 正文末尾单独一行（属性必须用单引号）：
-[[image prompt='同上这样的具体画面' size='832x1216']]
+[[image prompt='同上这样的具体画面' size='832x1216' npcs='陆沉']]
 
 规则：
 1. prompt 用英文写看得见的画面，要具体，不要一句概括，不要剧情解说、心理独白或对话框。
@@ -41,6 +40,7 @@ export const IMAGE_PROMPT_RULES = `
 5. story_image 与标记二选一即可；不要放进 mid_term_memory，也不要写成 tavern_commands。
 6. 纯对话、纯内心、无画面推进的回合可以不插；其余有画面的回合默认都要插，每回合最多 1 个。
 7. 禁止写成 [[image prompt="..."]]（双引号会破坏 JSON）。
+8. npc_names（正文标记用 npcs，两个名字用逗号隔开）只列画面中实际出镜的 NPC，照抄剧情与存档的完整姓名。prompt 中按相同顺序写出各人的姓名、站位和动作，方便对应参考图。不要填玩家、只被提到的人、别称或示例中的姓名。没有 NPC 出镜时写空数组，或 npcs=''。
 `.trim();
 
 const ALLOWED_SIZES = ['1024x1024', '832x1216', '1216x832'] as const;
@@ -66,11 +66,21 @@ function removeBrokenTail(reply: string): string {
   return reply.slice(0, start);
 }
 
-function pushImage(images: ParsedImage[], prompt: string, size = ''): void {
+function readNpcNames(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const names = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,，、]/) : [];
+  return [...new Set(names.flatMap((name) => typeof name === 'string' && name.trim() ? [name.trim()] : []))].slice(0, 2);
+}
+
+function pushImage(images: ParsedImage[], prompt: string, size = '', npcNames?: string[]): void {
   const cleaned = String(prompt || '').trim();
   if (!cleaned) return;
-  if (images.some((item) => item.prompt === cleaned)) return;
-  images.push({ prompt: cleaned, size: normalizeImageSize(size) });
+  const existing = images.find((item) => item.prompt === cleaned);
+  if (existing) {
+    existing.npcNames ??= npcNames;
+    return;
+  }
+  images.push({ prompt: cleaned, size: normalizeImageSize(size), ...(npcNames ? { npcNames } : {}) });
 }
 
 /** 从 JSON 对象里抽出 story_image / image 等字段。 */
@@ -91,6 +101,7 @@ export function parseStoryImagesFromObject(obj: unknown): ParsedImage[] {
         images,
         String(item.prompt || item.画面 || item.description || ''),
         String(item.size || item.尺寸 || ''),
+        readNpcNames(item.npc_names ?? item.npcNames),
       );
     }
   };
@@ -126,7 +137,8 @@ export function parseImagePlaceholders(reply: string): ParsedImage[] {
       continue;
     }
     const prompt = readAttr(attrs, 'prompt');
-    if (prompt) pushImage(images, prompt, readAttr(attrs, 'size'));
+    const hasNpcAttr = /(?:^|\s)npcs\s*=/i.test(attrs);
+    if (prompt) pushImage(images, prompt, readAttr(attrs, 'size'), hasNpcAttr ? readNpcNames(readAttr(attrs, 'npcs')) : undefined);
     match = regex.exec(source);
   }
   return images.slice(0, 1);
@@ -158,12 +170,12 @@ export function harvestStoryImages(input: {
   obj?: unknown;
 }): { text: string; images: ParsedImage[] } {
   const images: ParsedImage[] = [];
-  for (const item of parseStoryImagesFromObject(input.obj)) pushImage(images, item.prompt, item.size);
+  for (const item of parseStoryImagesFromObject(input.obj)) pushImage(images, item.prompt, item.size, item.npcNames);
   if (input.text) {
-    for (const item of parseImagePlaceholders(input.text)) pushImage(images, item.prompt, item.size);
+    for (const item of parseImagePlaceholders(input.text)) pushImage(images, item.prompt, item.size, item.npcNames);
   }
   if (input.raw && input.raw !== input.text) {
-    for (const item of parseImagePlaceholders(input.raw)) pushImage(images, item.prompt, item.size);
+    for (const item of parseImagePlaceholders(input.raw)) pushImage(images, item.prompt, item.size, item.npcNames);
   }
   return {
     text: stripImagePlaceholders(input.text || ''),
@@ -184,7 +196,7 @@ export function buildFallbackStoryImage(narrative: string, location?: string): P
   const place = String(location || '').trim();
   const prompt = [
     place ? `location: ${place}` : '',
-    `visible moment: ${snippet}`,
+    `Chinese xianxia scene, visible moment: ${snippet}`,
   ].filter(Boolean).join('. ');
   return { prompt, size: '832x1216' };
 }
@@ -250,13 +262,17 @@ export function naiModelsUrl(baseUrl: string): string {
 
 export function gptImagesUrl(baseUrl: string): string {
   let root = String(baseUrl || '').trim().replace(/\/+$/, '');
-  root = root.replace(/\/images\/generations\/?$/i, '');
+  root = root.replace(/\/images\/(?:generations|edits)\/?$/i, '');
   if (/\/v1$/i.test(root)) return `${root}/images/generations`;
   return `${root}/v1/images/generations`;
 }
 
 export function gptModelsUrl(baseUrl: string): string {
   return gptImagesUrl(baseUrl).replace(/\/images\/generations$/i, '/models');
+}
+
+export function gptImageEditsUrl(baseUrl: string): string {
+  return gptImagesUrl(baseUrl).replace(/\/generations$/i, '/edits');
 }
 
 export function buildNaiBody(input: {

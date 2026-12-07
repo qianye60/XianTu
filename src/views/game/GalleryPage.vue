@@ -9,6 +9,7 @@
           <p v-else class="wait">{{ statusText(row) }}</p>
         </div>
         <p class="prompt">{{ row.prompt }}</p>
+        <p v-if="row.npcNames?.length" class="meta">出镜 · {{ row.npcNames.join('、') }}</p>
         <p class="meta">{{ row.size }}<template v-if="row.seed !== undefined"> · 种子 {{ row.seed }}</template></p>
         <div class="ops">
           <button type="button" class="cc-btn small" :disabled="!row.dataUrl" @click="downloadOne(row)">下载</button>
@@ -61,6 +62,7 @@ const exportLinks = () => {
     seed: row.seed ?? null,
     error: row.error,
     narrativeIndex: row.narrativeIndex,
+    npcNames: row.npcNames,
     dataUrl: row.dataUrl,
   }));
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
